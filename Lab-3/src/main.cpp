@@ -133,24 +133,23 @@ void handleCommand(String line) {
     // TODO 3: check n == 3; parse t[1] with parseInt() and accept only 1..3; accept only
     //         ON or OFF in t[2]. Then digitalWrite(LED_PINS[num-1], ...) and reply("OK LED ...").
     //         Anything else -> error("usage: LED <1|2|3> <ON|OFF>") and return.
-    try {
-      if (n != 3) {
-        throw;
-      }
-      long t1 = 0;
-      parseInt(t[1], t1);
-      if (t1 != 1 && t1 != 2 && t1 != 3) {
-        throw;
-      }
-      if (t[2] != "ON" && t[2] != "OFF") {
-        throw;
-      }
-      bool useHigh = t[2] == "ON";
-      digitalWrite(LED_PINS[t1 - 1], useHigh ? HIGH : LOW);
-      reply("OK LED " + t1);
-    } catch(...) {
+    if (n != 3) {
       error("usage: LED <1|2|3> <ON|OFF>");
+      return;
     }
+    long t1 = 0;
+    parseInt(t[1], t1);
+    if (t1 != 1 && t1 != 2 && t1 != 3) {
+      error("usage: LED <1|2|3> <ON|OFF>");
+      return;
+    }
+    if (t[2] != "ON" && t[2] != "OFF") {
+      error("usage: LED <1|2|3> <ON|OFF>");
+      return;
+    }
+    bool useHigh = t[2] == "ON";
+    digitalWrite(LED_PINS[t1 - 1], useHigh ? HIGH : LOW);
+    reply("OK LED " + String(t1));
 
     return;
   }
@@ -159,22 +158,19 @@ void handleCommand(String line) {
     // TODO 4: check n == 2; parse t[1]; accept only 0..180. Map the angle to a pulse between
     //         SERVO_MIN_US and SERVO_MAX_US, ledcWrite(SERVO_CH, usToDuty(pulse)),
     //         remember it in servoAngle, and reply("OK SERVO <angle>").
-    try {
-      if (n != 2) {
-        throw;
-      }
-      long t1 = 0;
-      parseInt(t[1], t1);
-      if (t1 < 0 || t1 >= 180) {
-        throw;
-      }
-      long pulse = map(t1, 0, 180, SERVO_MIN_US, SERVO_MAX_US);
-      ledcWrite(SERVO_CH, usToDuty(pulse));
-      servoAngle = t1;
-      reply("OK SERVO " + servoAngle);
-    } catch(...) {
-      error("usage: SERVO <0-180>");
+
+    if (n != 2) {
+      error("usage: SERVO <0-180>"); return;
     }
+    long t1 = 0;
+    parseInt(t[1], t1);
+    if (t1 < 0 || t1 >= 180) {
+      error("usage: SERVO <0-180>"); return;
+    }
+    long pulse = map(t1, 0, 180, SERVO_MIN_US, SERVO_MAX_US);
+    ledcWrite(SERVO_CH, usToDuty(pulse));
+    servoAngle = t1;
+    reply("OK SERVO " + String(servoAngle));
 
     return;
   }
@@ -182,16 +178,14 @@ void handleCommand(String line) {
   if (t[0] == "READ" && n == 2 && t[1] == "ACCEL") {
     // TODO 5: call readAccelG(); on success print e.g. "ACCEL x=0.01 y=-0.02 z=1.00 g |a|=1.00"
     //         (|a| = sqrt(x*x + y*y + z*z)); on failure error("MPU-6050 not responding").
-    try {
-      AccelG a;
-      if (!readAccelG(a)) {
-        throw;
-      }
-      float accel = sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
-      Serial.printf("ACCEL x=%f y=%f z=%f g |a|=%f", a.x, + a.y, + a.z, accel);
-    } catch(...) {
+    AccelG a;
+    if (!readAccelG(a)) {
       error("MPU-6050 not responding");
+      return;
     }
+    float accel = sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
+    Serial.printf("ACCEL x=%f y=%f z=%f g |a|=%f", a.x, a.y, a.z, accel);
+    Serial.println();
 
     return;
   }
@@ -199,16 +193,14 @@ void handleCommand(String line) {
   if (t[0] == "READ" && n == 2 && t[1] == "TEMP") {
     // TODO 6: if bmpOk, print "TEMP 23.4 C  PRESS 1012.6 hPa" using bmp.readTemperature() and
     //         bmp.readPressure() / 100.0; otherwise error("BMP280 not found").
-    try {
-      if (!bmpOk) {
-        throw;
-      }
-      float temp = bmp.readTemperature();
-      float pressure = bmp.readPressure() / 100.0;
-      Serial.printf("TEMP %f C  PRESS %f hPa", temp, pressure);
-    } catch(...) {
+    if (!bmpOk) {
       error("BMP280 not found");
+      return;
     }
+    float temp = bmp.readTemperature();
+    float pressure = bmp.readPressure() / 100.0;
+    Serial.printf("TEMP %f C  PRESS %f hPa", temp, pressure);
+    Serial.println();
 
     return;
   }
@@ -250,6 +242,7 @@ void setup() {
   uint8_t mpuBuf[1] = { 0 };
   mpuReadRegs(MPU_WHO_AM_I, mpuBuf, 1);
   Serial.printf("WHO_AM_I = %x", mpuBuf[0]);
+        Serial.println();
 
   printHelp();
   Serial.print("> ");
@@ -271,7 +264,7 @@ void loop() {
       "Lab 3 dashboard",
       "ax  " + String(a.x) + " ay " + String(a.y),
       "az  " + String(a.z) + " g",
-      "T " + String(temp) + " servo %f" + String(servoAngle)
+      "T " + String(temp) + " servo " + String(servoAngle)
     );
   }
 }
