@@ -1,0 +1,334 @@
+[
+  {
+    "id": "a5f0c1d2e3b40001",
+    "type": "tab",
+    "label": "Lab 5 cloud dashboard",
+    "disabled": false,
+    "info": "IoT@UCI Lab 5. Device -> HiveMQ Cloud (MQTT over TLS) -> this flow -> Dashboard at http://localhost:1880/dashboard/lab5"
+  },
+  {
+    "id": "a5f0c1d2e3b40010",
+    "type": "ui-base",
+    "name": "IoT@UCI",
+    "path": "/dashboard",
+    "appIcon": "",
+    "includeClientData": true,
+    "acceptsClientConfig": [
+      "ui-notification",
+      "ui-control"
+    ],
+    "showPathInSidebar": false,
+    "headerContent": "page",
+    "navigationStyle": "default",
+    "titleBarStyle": "default",
+    "showReconnectNotification": true,
+    "notificationDisplayTime": 1,
+    "showDisconnectNotification": true,
+    "allowInstall": false
+  },
+  {
+    "id": "a5f0c1d2e3b40011",
+    "type": "ui-theme",
+    "name": "IoT@UCI theme",
+    "colors": {
+      "surface": "#0064a4",
+      "primary": "#0064a4",
+      "bgPage": "#f8fafc",
+      "groupBg": "#ffffff",
+      "groupOutline": "#e2e8f0"
+    },
+    "sizes": {
+      "density": "default",
+      "pagePadding": "12px",
+      "groupGap": "12px",
+      "groupBorderRadius": "6px",
+      "widgetGap": "12px"
+    }
+  },
+  {
+    "id": "a5f0c1d2e3b40012",
+    "type": "ui-page",
+    "name": "Lab 5",
+    "ui": "a5f0c1d2e3b40010",
+    "path": "/lab5",
+    "icon": "cloud",
+    "layout": "grid",
+    "theme": "a5f0c1d2e3b40011",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": 0,
+        "cols": 3
+      },
+      {
+        "name": "Tablet",
+        "px": 576,
+        "cols": 6
+      },
+      {
+        "name": "Small Desktop",
+        "px": 768,
+        "cols": 9
+      },
+      {
+        "name": "Desktop",
+        "px": 1024,
+        "cols": 12
+      }
+    ],
+    "order": 1,
+    "className": "",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "a5f0c1d2e3b40013",
+    "type": "ui-group",
+    "name": "Device T00",
+    "page": "a5f0c1d2e3b40012",
+    "width": 6,
+    "height": 1,
+    "order": 1,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "a5f0c1d2e3b40014",
+    "type": "ui-group",
+    "name": "History",
+    "page": "a5f0c1d2e3b40012",
+    "width": 6,
+    "height": 1,
+    "order": 2,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "a5f0c1d2e3b40021",
+    "type": "tls-config",
+    "name": "Verify broker (system CAs)",
+    "cert": "",
+    "key": "",
+    "ca": "",
+    "certname": "",
+    "keyname": "",
+    "caname": "",
+    "servername": "",
+    "verifyservercert": true,
+    "alpnprotocol": ""
+  },
+  {
+    "id": "a5f0c1d2e3b40020",
+    "type": "mqtt-broker",
+    "name": "HiveMQ Cloud",
+    "broker": "YOUR-CLUSTER-ID.s1.eu.hivemq.cloud",
+    "port": "8883",
+    "tls": "a5f0c1d2e3b40021",
+    "clientid": "",
+    "autoConnect": true,
+    "usetls": true,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true,
+    "autoUnsubscribe": true,
+    "birthTopic": "",
+    "birthQos": "0",
+    "birthRetain": "false",
+    "birthPayload": "",
+    "birthMsg": {},
+    "closeTopic": "",
+    "closeQos": "0",
+    "closeRetain": "false",
+    "closePayload": "",
+    "closeMsg": {},
+    "willTopic": "",
+    "willQos": "0",
+    "willRetain": "false",
+    "willPayload": "",
+    "willMsg": {},
+    "userProps": "",
+    "sessionExpiry": ""
+  },
+  {
+    "id": "a5f0c1d2e3b40101",
+    "type": "comment",
+    "z": "a5f0c1d2e3b40001",
+    "name": "Before you deploy: read the steps (double-click me)",
+    "info": "1. Replace T00 with your team ID in the two MQTT-in nodes (and in the group name).\n2. Double-click an MQTT-in node, click the pencil next to 'HiveMQ Cloud'.\n   Connection tab: Server = your Cluster URL, Port 8883, 'Use TLS' ticked.\n   Security tab: your HiveMQ username and password.\n3. Deploy. Open http://localhost:1880/dashboard/lab5",
+    "x": 210,
+    "y": 40,
+    "wires": []
+  },
+  {
+    "id": "a5f0c1d2e3b40102",
+    "type": "mqtt in",
+    "z": "a5f0c1d2e3b40001",
+    "name": "telemetry",
+    "topic": "iot/T00/telemetry",
+    "qos": "1",
+    "datatype": "json",
+    "broker": "a5f0c1d2e3b40020",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 150,
+    "y": 120,
+    "wires": [
+      [
+        "a5f0c1d2e3b40109"
+      ]
+    ]
+  },
+  {
+    "id": "a5f0c1d2e3b40109",
+    "type": "debug",
+    "z": "a5f0c1d2e3b40001",
+    "name": "raw telemetry",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto",
+    "x": 370,
+    "y": 120,
+    "wires": []
+  },
+  {
+    "id": "a5f0c1d2e3b40110",
+    "type": "comment",
+    "z": "a5f0c1d2e3b40001",
+    "name": "TODO: telemetry -> gauge + chart",
+    "info": "Add a function (or change) node that takes msg.payload.temp_c and sends it as msg.payload.\nWire it to a ui-gauge (group 'Device') and a ui-chart (group 'History').\nAdd at least one more value (pressure or knob).",
+    "x": 400,
+    "y": 180,
+    "wires": []
+  },
+  {
+    "id": "a5f0c1d2e3b4010a",
+    "type": "mqtt in",
+    "z": "a5f0c1d2e3b40001",
+    "name": "status (Last Will)",
+    "topic": "iot/T00/status",
+    "qos": "1",
+    "datatype": "utf8",
+    "broker": "a5f0c1d2e3b40020",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 150,
+    "y": 320,
+    "wires": [
+      [
+        "a5f0c1d2e3b4010b",
+        "a5f0c1d2e3b4010c"
+      ]
+    ]
+  },
+  {
+    "id": "a5f0c1d2e3b4010b",
+    "type": "ui-text",
+    "z": "a5f0c1d2e3b40001",
+    "group": "a5f0c1d2e3b40013",
+    "order": 1,
+    "width": 6,
+    "height": 1,
+    "name": "Device status text",
+    "label": "Device status",
+    "format": "{{msg.payload}}",
+    "layout": "row-spread",
+    "style": false,
+    "font": "",
+    "fontSize": 16,
+    "color": "#717171",
+    "wrapText": false,
+    "className": "",
+    "value": "payload",
+    "valueType": "msg",
+    "x": 400,
+    "y": 300,
+    "wires": []
+  },
+  {
+    "id": "a5f0c1d2e3b4010c",
+    "type": "function",
+    "z": "a5f0c1d2e3b40001",
+    "name": "offline detector (TODO)",
+    "func": "// TODO (Node-RED): fire an alert when the device goes offline.\n// msg.payload is \"online\" or \"offline\" (topic iot/<TEAM_ID>/status).\n// 1. Remember the previous value with context.get('state') / context.set('state', ...).\n// 2. If the value CHANGED to \"offline\", return { payload: \"ALERT: device offline at <time>\" }.\n//    The notification node shows msg.payload on the dashboard.\n// 3. Otherwise return null (nothing is sent).\n// Optional: also return a message when it changes back to \"online\".\nreturn null;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 400,
+    "y": 360,
+    "wires": [
+      [
+        "a5f0c1d2e3b4010d",
+        "a5f0c1d2e3b4010e"
+      ]
+    ]
+  },
+  {
+    "id": "a5f0c1d2e3b4010d",
+    "type": "ui-notification",
+    "z": "a5f0c1d2e3b40001",
+    "ui": "a5f0c1d2e3b40010",
+    "position": "top right",
+    "colorDefault": false,
+    "color": "#c62828",
+    "displayTime": "0",
+    "showCountdown": false,
+    "outputs": 1,
+    "allowDismiss": true,
+    "dismissText": "Dismiss",
+    "allowConfirm": false,
+    "confirmText": "Confirm",
+    "raw": false,
+    "className": "",
+    "name": "Offline alert (stays until dismissed)",
+    "x": 680,
+    "y": 340,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "a5f0c1d2e3b4010e",
+    "type": "debug",
+    "z": "a5f0c1d2e3b40001",
+    "name": "alerts",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "statusVal": "",
+    "statusType": "auto",
+    "x": 650,
+    "y": 400,
+    "wires": []
+  },
+  {
+    "id": "a5f0c1d2e3b4010f",
+    "type": "comment",
+    "z": "a5f0c1d2e3b40001",
+    "name": "Optional: email alert",
+    "info": "Install node-red-node-email (Menu > Manage palette), add an 'e-mail' output node, and wire it after 'offline detector'. Use an app password, never your UCI password. Not required for the rubric.",
+    "x": 400,
+    "y": 440,
+    "wires": []
+  }
+]
