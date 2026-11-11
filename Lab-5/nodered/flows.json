@@ -264,7 +264,7 @@
     "type": "function",
     "z": "a5f0c1d2e3b40001",
     "name": "offline detector (TODO)",
-    "func": "// TODO (Node-RED): fire an alert when the device goes offline.\n// msg.payload is \"online\" or \"offline\" (topic iot/<TEAM_ID>/status).\n// 1. Remember the previous value with context.get('state') / context.set('state', ...).\n// 2. If the value CHANGED to \"offline\", return { payload: \"ALERT: device offline at <time>\" }.\n//    The notification node shows msg.payload on the dashboard.\n// 3. Otherwise return null (nothing is sent).\n// Optional: also return a message when it changes back to \"online\".\nreturn null;\n",
+    "func": "// Fire an alert when the device goes offline.\n// msg.payload is \"online\" or \"offline\" (topic iot/<TEAM_ID>/status).\nconst prev = context.get('state');\nconst current = msg.payload;\ncontext.set('state', current);\n\n// Only alert if the status transitioned to \"offline\"\nif (prev !== 'offline' && current === 'offline') {\n    const timeStr = new Date().toLocaleTimeString();\n    return { payload: \"ALERT: device offline at \" + timeStr };\n}\nreturn null;\n",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,

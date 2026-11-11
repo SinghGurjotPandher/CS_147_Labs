@@ -41,7 +41,7 @@ constexpr uint32_t BACKOFF_MAX_MS   = 30000;   // ... doubling up to 30 s
 //   Think about: how fast does room temperature really change? How many messages per day
 //   does your choice create (86,400,000 / PERIOD_MS)? What does the 72-hour reliability
 //   test cost at this rate? How quickly must the dashboard react?
-constexpr uint32_t PERIOD_MS = 1000;   // placeholder: change it and justify your value
+constexpr uint32_t PERIOD_MS = 5000;   // 5 s: 17,280 msgs/day; balances knob responsiveness with broker quota (51,840 for 72h test)
 
 // ---------------- Globals ----------------
 struct Credentials {
@@ -86,6 +86,7 @@ bool loadCredentials() {
   creds.mqttHost = prefs.getString("mqtt_host", "");
   creds.mqttUser = prefs.getString("mqtt_user", "");
   creds.mqttPass = prefs.getString("mqtt_pass", "");
+  prefs.end();
 
   bool valid = creds.wifiSsid.length() > 0 && creds.mqttHost.length() > 0 && creds.mqttUser.length() > 0;
   return valid;
@@ -156,6 +157,11 @@ void configureMqtt() {
   //   (b) mqtt.setServer(creds.mqttHost.c_str(), MQTT_PORT);
   //       (PubSubClient keeps the POINTER, so creds.mqttHost must not change afterwards.)
   //   (c) mqtt.setKeepAlive(MQTT_KEEPALIVE_S); mqtt.setSocketTimeout(5); mqtt.setBufferSize(512);
+  net.setInsecure();
+  mqtt.setServer(creds.mqttHost.c_str(), MQTT_PORT);
+  mqtt.setKeepAlive(MQTT_KEEPALIVE_S);
+  mqtt.setSocketTimeout(5);
+  mqtt.setBufferSize(512);
 }
 
 const char* mqttStateText(int s) {
@@ -189,7 +195,14 @@ bool mqttConnect() {
   //       Use .c_str() for the String values. If it returns false, return false.
   //   (b) publish "online" to TOPIC_STATUS with retained = true, so a dashboard that starts
   //       later still sees the current state. (PubSubClient publishes at QoS 0 only.)
-  return false;
+  if (!mqtt.connect(clientId.c_str(), creds.mqttUser.c_str(), creds.mqttPass.c_str(),
+                    TOPIC_STATUS.c_str(), 1, true, "offline")) {
+    return false;
+  }
+
+  mqtt.publish(TOPIC_STATUS.c_str(), "online", true);
+  Serial.println("MQTT: connected, published \"online\" (retained)");
+  return true;
 }
 
 // Called every pass of loop(). Never blocks for long, except inside one connect attempt.
@@ -219,6 +232,19 @@ void maintainMqtt() {
   //     failure -> print mqttStateText(mqtt.state()), double backoffMs (max BACKOFF_MAX_MS)
   //                and add a little jitter, e.g. + (millis() % 500), so 40 teams do not all
   //                retry at the same instant after the router reboots.
+  uint32_t now = millis();
+  if (now - lastMqttTry < backoffMs) return;
+
+  lastMqttTry = now;
+  if (mqttConnect()) {
+    backoffMs = BACKOFF_START_MS;
+    reconnects++;
+  } else {
+    Serial.println(mqttStateText(mqtt.state()));
+    uint32_t nextBackoff = backoffMs * 2;
+    if (nextBackoff > BACKOFF_MAX_MS) nextBackoff = BACKOFF_MAX_MS;
+    backoffMs = nextBackoff + (millis() % 500);
+  }
 }
 
 int readPotPercent() {
@@ -240,8 +266,20 @@ bool publishTelemetry() {
   //   (temp and press are already strings; use readPotPercent(), WiFi.RSSI(), millis()/1000,
   //    and ++seqNo). Then publish it to TOPIC_TELEMETRY, NOT retained, and return the result.
   char buf[192];
-  (void)buf; (void)temp; (void)press;
-  return false;
+  snprintf(buf, sizeof buf,
+           "{\"seq\":%lu,\"temp_c\":%s,\"press_hpa\":%s,\"pot_pct\":%d,\"rssi\":%d,\"uptime_s\":%lu}",
+           (unsigned long)++seqNo,
+           temp,
+           press,
+           readPotPercent(),
+           (int)WiFi.RSSI(),
+           (unsigned long)(millis() / 1000));
+
+  Serial.print("PUB ");
+  Serial.println(TOPIC_TELEMETRY);
+  Serial.println(buf);
+
+  return mqtt.publish(TOPIC_TELEMETRY.c_str(), buf, false);
 }
 
 // ============================================================================================
