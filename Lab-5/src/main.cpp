@@ -157,7 +157,7 @@ void configureMqtt() {
   //   (b) mqtt.setServer(creds.mqttHost.c_str(), MQTT_PORT);
   //       (PubSubClient keeps the POINTER, so creds.mqttHost must not change afterwards.)
   //   (c) mqtt.setKeepAlive(MQTT_KEEPALIVE_S); mqtt.setSocketTimeout(5); mqtt.setBufferSize(512);
-  // WARNING: setInsecure is unsafe and should be updated in the future.
+  // WARNING: setInsecure is unsafe and should be updated in the future. We aren't verifying the broker's certificate.
   net.setInsecure();
   mqtt.setServer(creds.mqttHost.c_str(), MQTT_PORT);
   mqtt.setKeepAlive(MQTT_KEEPALIVE_S);
