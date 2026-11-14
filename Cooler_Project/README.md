@@ -177,3 +177,28 @@ During the live check in Lab:
      - The OLED switches to `Lid: OPEN (!)`.
      - An immediate MQTT message is published.
      - The Node-RED dashboard switches the indicator to `⚠️ LID OPEN`.
+
+---
+
+## 8. Temperature Threshold Alerts
+
+The user sets a **low** and **high** temperature limit on the dashboard (Temperature Alerts group, two sliders). The ESP32 checks the temperature every 2 s and fires an alert the moment a limit is crossed.
+
+**Data flow**
+```
+Dashboard slider ──► iot/T10/config  (retained JSON)  ──► ESP32 (saved to NVS)
+ESP32 threshold check ──► iot/T10/alert (retained JSON) ──► Dashboard status text + popup
+```
+
+- `iot/T10/config`: `{"temp_low_c": 0.0, "temp_high_c": 4.4}`. It's **retained**, so the device picks up the latest limits whenever it (re)connects. The values are also stored in NVS, so they survive a reboot without Wi-Fi. Default: 0 – 4.4 °C (32 – 40 °F).
+- `iot/T10/alert`: `{"seq":3,"state":"too_warm","temp_c":5.12,"temp_low_c":0.0,"temp_high_c":4.4,"uptime_s":812}`. `state` is `ok`, `too_warm` or `too_cold`. It's published on every state change and on reconnect.
+- Telemetry now also carries `temp_low_c`, `temp_high_c` and `alert`, and the history chart draws the two limits as lines.
+
+**On the device, when an alert fires:**
+- Buzzer: two high beeps (too warm) or one long low beep (too cold), repeated every 60 s while out of range.
+- Red LED = out of range, yellow = within 1 °C of a limit, green = safe.
+- OLED line 2 shows `TOO WARM!` / `TOO COLD!`, otherwise the current range.
+
+**Validation:** the limits must be within −40 to 85 °C, and high − low must be at least 1 °C. The dashboard snaps the sliders back and shows an error popup if not, and the firmware rejects bad values too.
+
+**Testing without heat/ice:** type `THRESH <low> <high>` in the Serial Monitor (e.g. `THRESH 10 15` at room temperature should immediately trigger `too_warm`). This also republishes the retained config, so the dashboard sliders follow.

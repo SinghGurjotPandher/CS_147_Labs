@@ -33,6 +33,17 @@ constexpr uint32_t PERIOD_NORMAL_MS   = 15000;  // Standard cooler monitoring (e
 constexpr uint32_t PERIOD_FAST_MS     = 5000;   // Fast monitoring when lid is open (every 5 s)
 constexpr uint32_t LID_HOLD_TIME_MS   = 10000;  // Keep lid_open active for at least 10 s after motion
 
+// Threshold
+constexpr float DEFAULT_TEMP_LOW_C = 0.0f;
+constexpr float DEFAULT_TEMP_HIGH_C = 4.4f;
+constexpr float THRESH_HYSTERESIS_C = 0.5f; //deadzone around the threshold so it doesnt go back and forth
+constexpr float THRESH_WARN_MARGIN_C = 1.0f; //turn on yellow LED, could link to warnings via text
+constexpr float THRESH_MIN_GAP_C = 1.0f; //minimum diff
+constexpr float THRESH_ABS_MIN_C = -40.0f;
+constexpr float THRESH_ABS_MAX_C = 85.0f;
+constexpr uint32_t TEMP_CHECK_MS = 2000;
+constexpr uint32_t ALERT_REMINDER_MS = 60000; // Re-beep every minute while still in alert
+
 // ---------------- MPU-6050 Registers & Calibration ----------------
 constexpr uint8_t MPU_PWR_MGMT_1   = 0x6B;
 constexpr uint8_t MPU_WHO_AM_I     = 0x75;
@@ -63,6 +74,8 @@ PubSubClient mqtt(net);
 
 const String TOPIC_TELEMETRY = String("iot/") + TEAM_ID + "/telemetry";
 const String TOPIC_STATUS    = String("iot/") + TEAM_ID + "/status";
+const String TOPIC_CONFIG    = String("iot/") + TEAM_ID + "/config";
+const String TOPIC_ALERT     = String("iot/") + TEAM_ID + "/alert";
 String clientId;
 
 Adafruit_BMP280 bmp(&Wire);
@@ -78,6 +91,19 @@ uint32_t pubOk = 0, pubFail = 0, reconnects = 0;
 bool lidOpen = false;
 uint32_t lidOpenedAtMs = 0;
 AccelG lastAccel = {0, 0, 1.0f, 1.0f};
+
+// Temperature & Threshold State
+enum class TempAlert : uint8_t { OK, TOO_COLD, TOO_WARM };
+float tempLowC  = DEFAULT_TEMP_LOW_C;
+float tempHighC = DEFAULT_TEMP_HIGH_C;
+float lastTempC = NAN;
+TempAlert tempAlert = TempAlert::OK;
+uint32_t alertSeq = 0;
+uint32_t lastAlertBeepMs = 0;
+
+bool publishTelemetry();             // forward declarations (defined further down)
+void publishAlertState();
+void publishThresholdConfig();
 
 // ============================================================================================
 // MPU-6050 Register Functions (Wire only)
@@ -236,6 +262,166 @@ void runProvisioning() {
 }
 
 // ============================================================================================
+// Temperature Thresholds & Alerts
+// ============================================================================================
+
+const char* tempAlertText(TempAlert a) {
+  switch (a) {
+    case TempAlert::TOO_COLD: return "too_cold";
+    case TempAlert::TOO_WARM: return "too_warm";
+    default:                  return "ok";
+  }
+}
+
+void loadThresholds() {
+  prefs.begin(NVS_NAMESPACE, true);
+  tempLowC  = prefs.getFloat("t_low",  DEFAULT_TEMP_LOW_C);
+  tempHighC = prefs.getFloat("t_high", DEFAULT_TEMP_HIGH_C);
+  prefs.end();
+  Serial.printf("Thresholds: low %.1f C, high %.1f C\n", tempLowC, tempHighC);
+}
+
+void saveThresholds() {
+  prefs.begin(NVS_NAMESPACE, false);
+  prefs.putFloat("t_low",  tempLowC);
+  prefs.putFloat("t_high", tempHighC);
+  prefs.end();
+}
+
+// Super basic JSON to get high and low temp range
+bool jsonGetFloat(const String& json, const char* key, float& out) {
+  String pattern = String("\"") + key + "\"";
+  int k = json.indexOf(pattern);
+  if (k < 0) return false;
+  int colon = json.indexOf(':', k + pattern.length());
+  if (colon < 0) return false;
+  const char* start = json.c_str() + colon + 1;
+  char* end = nullptr;
+  float v = strtof(start, &end);
+  if (end == start || isnan(v) || isinf(v)) return false;
+  out = v;
+  return true;
+}
+
+// LED as a quick way to see temp diff and check physical vs dashboard
+void updateAlertLeds() {
+  if (isnan(lastTempC)) return;
+  bool red = (tempAlert != TempAlert::OK);
+  bool yellow = !red && (lastTempC > tempHighC - THRESH_WARN_MARGIN_C ||
+                         lastTempC < tempLowC  + THRESH_WARN_MARGIN_C);
+  digitalWrite(IoTPins::LED_1, red ? HIGH : LOW);
+  digitalWrite(IoTPins::LED_2, yellow ? HIGH : LOW);
+  digitalWrite(IoTPins::LED_3, (!red && !yellow) ? HIGH : LOW);
+}
+
+void beepAlert(TempAlert a) {
+  // Warm: two high beeps. Cold: one long low beep.
+  if (a == TempAlert::TOO_WARM) {
+    tone(IoTPins::BUZZER, 2500, 120); delay(180);
+    tone(IoTPins::BUZZER, 2500, 120);
+  } else if (a == TempAlert::TOO_COLD) {
+    tone(IoTPins::BUZZER, 900, 400);
+  }
+}
+
+// Alert fires ASAP and we turn it off after it gets back into the range incl. deadzone
+TempAlert classifyTemp(float t, TempAlert current) {
+  if (t > tempHighC) return TempAlert::TOO_WARM;
+  if (t < tempLowC)  return TempAlert::TOO_COLD;
+  if (current == TempAlert::TOO_WARM && t > tempHighC - THRESH_HYSTERESIS_C) return TempAlert::TOO_WARM;
+  if (current == TempAlert::TOO_COLD && t < tempLowC  + THRESH_HYSTERESIS_C) return TempAlert::TOO_COLD;
+  return TempAlert::OK;
+}
+
+// Called from loop() every TEMP_CHECK_MS (and right after thresholds change)
+void checkTemperature() {
+  if (!bmpOk) return;
+  float t = bmp.readTemperature();
+  if (isnan(t)) return;
+  lastTempC = t;
+
+  TempAlert next = classifyTemp(t, tempAlert);
+  if (next != tempAlert) {
+    TempAlert prev = tempAlert;
+    tempAlert = next;
+    Serial.printf(">>> TEMP ALERT: %s -> %s (%.2f C, range %.1f..%.1f C) <<<\n",
+                  tempAlertText(prev), tempAlertText(next), t, tempLowC, tempHighC);
+    if (next != TempAlert::OK) {
+      beepAlert(next);
+      lastAlertBeepMs = millis();
+    }
+    publishAlertState();
+    if (mqtt.connected()) publishTelemetry();
+  } else if (tempAlert != TempAlert::OK && millis() - lastAlertBeepMs >= ALERT_REMINDER_MS) {
+    lastAlertBeepMs = millis();
+  }
+
+  updateAlertLeds();
+}
+
+// Validate and apply new thresholds (from MQTT or the Serial console).
+bool applyThresholds(float low, float high, const char* source) {
+  if (low < THRESH_ABS_MIN_C || high > THRESH_ABS_MAX_C || high - low < THRESH_MIN_GAP_C) {
+    Serial.printf("Thresholds from %s rejected: low %.2f, high %.2f "
+                  "(need %.0f..%.0f C and high - low >= %.1f)\n",
+                  source, low, high, THRESH_ABS_MIN_C, THRESH_ABS_MAX_C, THRESH_MIN_GAP_C);
+    return false;
+  }
+  bool changed = fabsf(low - tempLowC) > 0.001f || fabsf(high - tempHighC) > 0.001f;
+  tempLowC = low;
+  tempHighC = high;
+  if (changed) {
+    saveThresholds();
+    Serial.printf("Thresholds updated from %s: low %.1f C, high %.1f C\n", source, low, high);
+    checkTemperature();
+  }
+  return true;
+}
+
+void handleConfigMessage(const String& body) {
+  float low = tempLowC, high = tempHighC;
+  bool gotLow  = jsonGetFloat(body, "temp_low_c", low);
+  bool gotHigh = jsonGetFloat(body, "temp_high_c", high);
+  if (!gotLow && !gotHigh) {
+    Serial.print("Config ignored (no temp_low_c / temp_high_c): ");
+    Serial.println(body);
+    return;
+  }
+  applyThresholds(low, high, "dashboard");
+}
+
+void onMqttMessage(char* topic, byte* payload, unsigned int len) {
+  String body;
+  body.reserve(len);
+  for (unsigned int i = 0; i < len; ++i) body += (char)payload[i];
+  if (TOPIC_CONFIG == topic) handleConfigMessage(body);
+}
+
+// Retained
+void publishAlertState() {
+  if (!mqtt.connected()) return;
+  char tempStr[16] = "null";
+  if (!isnan(lastTempC)) snprintf(tempStr, sizeof tempStr, "%.2f", lastTempC);
+  char buf[192];
+  snprintf(buf, sizeof buf,
+           "{\"seq\":%lu,\"state\":\"%s\",\"temp_c\":%s,\"temp_low_c\":%.1f,"
+           "\"temp_high_c\":%.1f,\"uptime_s\":%lu}",
+           (unsigned long)++alertSeq, tempAlertText(tempAlert), tempStr,
+           tempLowC, tempHighC, (unsigned long)(millis() / 1000));
+  Serial.print("PUB "); Serial.println(TOPIC_ALERT);
+  Serial.println(buf);
+  mqtt.publish(TOPIC_ALERT.c_str(), buf, true);
+}
+
+// Retain stuff
+void publishThresholdConfig() {
+  if (!mqtt.connected()) return;
+  char buf[64];
+  snprintf(buf, sizeof buf, "{\"temp_low_c\":%.1f,\"temp_high_c\":%.1f}", tempLowC, tempHighC);
+  mqtt.publish(TOPIC_CONFIG.c_str(), buf, true);
+}
+
+// ============================================================================================
 // MQTT over TLS
 // ============================================================================================
 
@@ -246,6 +432,7 @@ void configureMqtt() {
   mqtt.setKeepAlive(MQTT_KEEPALIVE_S);
   mqtt.setSocketTimeout(5);
   mqtt.setBufferSize(512);
+  mqtt.setCallback(onMqttMessage);
 }
 
 const char* mqttStateText(int s) {
@@ -281,6 +468,12 @@ bool mqttConnect() {
   // Publish "online" status (retained)
   mqtt.publish(TOPIC_STATUS.c_str(), "online", true);
   Serial.println("MQTT: connected, published \"online\" (retained)");
+
+  // Listen for threshold changes. The broker immediately delivers the retained config,
+  // so thresholds set on the dashboard while the device was offline still arrive.
+  mqtt.subscribe(TOPIC_CONFIG.c_str(), 1);
+  // Re-send the current alert state in case it changed while we were offline.
+  publishAlertState();
   return true;
 }
 
@@ -323,41 +516,30 @@ void maintainMqtt() {
 bool publishTelemetry() {
   if (!mqtt.connected()) return false;
 
-  float tempVal = 0.0f;
-  float pressVal = 0.0f;
   char tempStr[16] = "null", pressStr[16] = "null";
 
   if (bmpOk) {
-    tempVal = bmp.readTemperature();
-    pressVal = bmp.readPressure() / 100.0f;
-    snprintf(tempStr, sizeof tempStr, "%.2f", tempVal);
+    // Temperature comes from checkTemperature() (which also drives the LEDs / alerts),
+    // so the dashboard and the alert logic always agree on the same reading.
+    if (isnan(lastTempC)) lastTempC = bmp.readTemperature();
+    float pressVal = bmp.readPressure() / 100.0f;
+    if (!isnan(lastTempC)) snprintf(tempStr, sizeof tempStr, "%.2f", lastTempC);
     snprintf(pressStr, sizeof pressStr, "%.2f", pressVal);
-
-    // Update alert LEDs according to temperature bands (proposal)
-    if (tempVal <= 4.0f) {
-      digitalWrite(IoTPins::LED_3, HIGH); // Green (Safe)
-      digitalWrite(IoTPins::LED_2, LOW);
-      digitalWrite(IoTPins::LED_1, LOW);
-    } else if (tempVal <= 8.0f) {
-      digitalWrite(IoTPins::LED_3, LOW);
-      digitalWrite(IoTPins::LED_2, HIGH); // Yellow (Warning)
-      digitalWrite(IoTPins::LED_1, LOW);
-    } else {
-      digitalWrite(IoTPins::LED_3, LOW);
-      digitalWrite(IoTPins::LED_2, LOW);
-      digitalWrite(IoTPins::LED_1, HIGH); // Red (Too warm)
-    }
   }
 
-  char buf[256];
+  char buf[320];
   snprintf(buf, sizeof buf,
            "{\"seq\":%lu,\"temp_c\":%s,\"press_hpa\":%s,\"motion_g\":%.2f,"
-           "\"lid_open\":%s,\"rssi\":%d,\"uptime_s\":%lu}",
+           "\"lid_open\":%s,\"temp_low_c\":%.1f,\"temp_high_c\":%.1f,\"alert\":\"%s\","
+           "\"rssi\":%d,\"uptime_s\":%lu}",
            (unsigned long)++seqNo,
            tempStr,
            pressStr,
            lastAccel.mag,
            lidOpen ? "true" : "false",
+           tempLowC,
+           tempHighC,
+           tempAlertText(tempAlert),
            (int)WiFi.RSSI(),
            (unsigned long)(millis() / 1000));
 
@@ -373,7 +555,7 @@ bool publishTelemetry() {
 // ============================================================================================
 
 void printHelp() {
-  Serial.println("Commands: HELP | STATUS | PUB | OPEN (simulate lid) | PROVISION | FORGET");
+  Serial.println("Commands: HELP | STATUS | PUB | OPEN (simulate lid) | THRESH <low> <high> | PROVISION | FORGET");
 }
 
 void printStatus() {
@@ -384,6 +566,8 @@ void printStatus() {
   Serial.print("  BMP280: "); Serial.println(bmpOk ? "OK" : "NOT FOUND");
   Serial.print("  MPU6050: "); Serial.println(mpuOk ? "OK" : "NOT FOUND");
   Serial.print("  Lid State: "); Serial.println(lidOpen ? "OPEN" : "CLOSED");
+  Serial.printf("  Temp: %.2f C  Thresholds: %.1f .. %.1f C  Alert: %s\n",
+                lastTempC, tempLowC, tempHighC, tempAlertText(tempAlert));
   Serial.print("  Published ok/failed: "); Serial.print(pubOk); Serial.print("/"); Serial.println(pubFail);
 }
 
@@ -411,6 +595,16 @@ void handleCommand(String line) {
     tone(IoTPins::BUZZER, 1800, 150);
     Serial.println("Simulated Lid OPEN event");
     if (publishTelemetry()) pubOk++; else pubFail++;
+    return;
+  }
+  if (line.startsWith("THRESH")) {
+    // e.g. "THRESH 0 4.4"  -> low 0 C, high 4.4 C. Handy for testing without the dashboard.
+    float low, high;
+    if (sscanf(line.c_str() + 6, "%f %f", &low, &high) != 2) {
+      Serial.println("Usage: THRESH <low_c> <high_c>   e.g. THRESH 0 4.4");
+      return;
+    }
+    if (applyThresholds(low, high, "serial")) publishThresholdConfig();
     return;
   }
   if (line == "FORGET") { goOfflineCleanly(); forgetCredentials(); Serial.println("Rebooting..."); ESP.restart(); return; }
@@ -477,6 +671,9 @@ void setup() {
     printCredentials();
   }
 
+  loadThresholds();
+  checkTemperature();  // first reading + LEDs before the network is up
+
   WiFi.mode(WIFI_STA);
   configureMqtt();
   printHelp();
@@ -499,6 +696,12 @@ void loop() {
     }
   }
 
+  // Check temperature against the dashboard thresholds (fires alerts on crossing)
+  static uint32_t lastTempCheck = 0;
+  if (iotEvery(TEMP_CHECK_MS, lastTempCheck)) {
+    checkTemperature();
+  }
+
   // Periodic telemetry publishing (fast when lid is open, normal when closed)
   static uint32_t lastPub = 0;
   uint32_t publishInterval = lidOpen ? PERIOD_FAST_MS : PERIOD_NORMAL_MS;
@@ -513,7 +716,16 @@ void loop() {
   if (iotEvery(500, lastDraw)) {
     const bool w = (WiFi.status() == WL_CONNECTED);
     String line1 = String("Cooler Monitor ") + TEAM_ID;
-    String line2 = bmpOk ? ("Temp: " + String(bmp.readTemperature(), 1) + " C") : "Temp: N/A";
+    String line2;
+    if (!bmpOk || isnan(lastTempC)) {
+      line2 = "Temp: N/A";
+    } else if (tempAlert == TempAlert::TOO_WARM) {
+      line2 = "T:" + String(lastTempC, 1) + "C TOO WARM!";
+    } else if (tempAlert == TempAlert::TOO_COLD) {
+      line2 = "T:" + String(lastTempC, 1) + "C TOO COLD!";
+    } else {
+      line2 = "T:" + String(lastTempC, 1) + "C [" + String(tempLowC, 1) + "," + String(tempHighC, 1) + "]";
+    }
     String line3 = lidOpen ? "Lid: OPEN (!)" : "Lid: CLOSED";
     String line4 = mqtt.connected() ? ("MQTT: OK | " + String(pubOk) + " msgs")
                                     : (w ? "MQTT: retrying" : "WiFi: down");

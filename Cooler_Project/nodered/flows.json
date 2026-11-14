@@ -35,7 +35,8 @@
             [
                 "fbbd80ead155ea7f",
                 "5c856163885fc9fb",
-                "295e0f26a3817b7f"
+                "295e0f26a3817b7f",
+                "c1000000000000f1"
             ]
         ]
     },
@@ -61,7 +62,7 @@
         "type": "function",
         "z": "2cd8674e57b6b71b",
         "name": "Extract Temperature",
-        "func": "if (msg.payload && msg.payload.temp_c !== undefined && msg.payload.temp_c !== null) {\n    const temp = parseFloat(msg.payload.temp_c);\n    return { payload: temp };\n}\nreturn null;",
+        "func": "if (msg.payload && msg.payload.temp_c !== undefined && msg.payload.temp_c !== null) {\n    const temp = parseFloat(msg.payload.temp_c);\n    return { topic: 'Temperature', payload: temp };\n}\nreturn null;",
         "outputs": 1,
         "timeout": 0,
         "noerr": 0,
@@ -91,25 +92,37 @@
         "gtype": "gage",
         "title": "Cooler Temperature",
         "alwaysShowTitle": false,
-        "units": "",
+        "units": "°C",
         "icon": "",
         "prefix": "",
         "suffix": "",
         "segments": [
             {
                 "from": "-5",
-                "color": "#2e7d32",
+                "color": "#1565c0",
                 "text": "",
                 "textType": "label"
             },
             {
-                "from": "4.1",
+                "from": "0",
                 "color": "#fbc02d",
                 "text": "",
                 "textType": "label"
             },
             {
-                "from": "8.1",
+                "from": "1",
+                "color": "#2e7d32",
+                "text": "",
+                "textType": "label"
+            },
+            {
+                "from": "3.4",
+                "color": "#fbc02d",
+                "text": "",
+                "textType": "label"
+            },
+            {
+                "from": "4.4",
                 "color": "#c62828",
                 "text": "",
                 "textType": "label"
@@ -133,11 +146,11 @@
         "z": "2cd8674e57b6b71b",
         "group": "c100000000000014",
         "name": "Temperature History",
-        "label": "Cooler Temp (°C)",
+        "label": "Cooler Temp (°C) vs Limits",
         "order": 1,
         "chartType": "line",
-        "category": "",
-        "categoryType": "none",
+        "category": "topic",
+        "categoryType": "msg",
         "xAxisLabel": "",
         "xAxisProperty": "",
         "xAxisPropertyType": "timestamp",
@@ -369,6 +382,321 @@
         "wires": []
     },
     {
+        "id": "c1000000000000c0",
+        "type": "comment",
+        "z": "2cd8674e57b6b71b",
+        "name": "Temperature thresholds & alerts",
+        "info": "Sliders publish {temp_low_c, temp_high_c} retained to iot/T10/config; the ESP32 applies them and publishes iot/T10/alert when a limit is crossed.",
+        "x": 190,
+        "y": 520,
+        "wires": []
+    },
+    {
+        "id": "c1000000000000a1",
+        "type": "ui-group",
+        "name": "Temperature Alerts",
+        "page": "c100000000000012",
+        "width": 6,
+        "height": 1,
+        "order": 2,
+        "showTitle": true,
+        "className": "",
+        "visible": "true",
+        "disabled": "false",
+        "groupType": "default"
+    },
+    {
+        "id": "c1000000000000f1",
+        "type": "function",
+        "z": "2cd8674e57b6b71b",
+        "name": "Limits -> chart lines",
+        "func": "// Draw the device's current limits as two extra lines on the history chart.\nconst d = msg.payload || {};\nconst out = [];\nif (typeof d.temp_high_c === 'number') out.push({ topic: 'High limit', payload: d.temp_high_c });\nif (typeof d.temp_low_c === 'number') out.push({ topic: 'Low limit', payload: d.temp_low_c });\nreturn [out];",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 410,
+        "y": 190,
+        "wires": [
+            [
+                "2410402c03752065"
+            ]
+        ]
+    },
+    {
+        "id": "c1000000000000e2",
+        "type": "mqtt in",
+        "z": "2cd8674e57b6b71b",
+        "name": "config (retained)",
+        "topic": "iot/T10/config",
+        "qos": "1",
+        "datatype": "json",
+        "broker": "a5f0c1d2e3b40020",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 160,
+        "y": 580,
+        "wires": [
+            [
+                "c1000000000000f3"
+            ]
+        ]
+    },
+    {
+        "id": "c1000000000000f3",
+        "type": "function",
+        "z": "2cd8674e57b6b71b",
+        "name": "Sync sliders from broker",
+        "func": "// The retained iot/T10/config message is the source of truth for the thresholds.\n// Remember it and move the sliders to match (sliders have pass-through off, so no loop).\nconst cfg = msg.payload;\nif (!cfg || typeof cfg !== 'object') return null;\nconst low = Number(cfg.temp_low_c), high = Number(cfg.temp_high_c);\nif (!isFinite(low) || !isFinite(high)) return null;\nflow.set('thresh', { low, high });\nreturn [{ payload: low }, { payload: high }];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 410,
+        "y": 580,
+        "wires": [
+            [
+                "c1000000000000d1"
+            ],
+            [
+                "c1000000000000d2"
+            ]
+        ]
+    },
+    {
+        "id": "c1000000000000d1",
+        "type": "ui-slider",
+        "z": "2cd8674e57b6b71b",
+        "group": "c1000000000000a1",
+        "name": "Low limit slider",
+        "label": "Low limit (°C)",
+        "tooltip": "",
+        "order": 2,
+        "width": 6,
+        "height": 1,
+        "passthru": false,
+        "outs": "end",
+        "topic": "low",
+        "topicType": "str",
+        "thumbLabel": "always",
+        "showTicks": "always",
+        "min": -10,
+        "max": 25,
+        "step": 0.5,
+        "className": "",
+        "iconPrepend": "",
+        "iconAppend": "",
+        "color": "",
+        "colorTrack": "",
+        "colorThumb": "",
+        "showTextField": false,
+        "x": 660,
+        "y": 560,
+        "wires": [
+            [
+                "c1000000000000f2"
+            ]
+        ]
+    },
+    {
+        "id": "c1000000000000d2",
+        "type": "ui-slider",
+        "z": "2cd8674e57b6b71b",
+        "group": "c1000000000000a1",
+        "name": "High limit slider",
+        "label": "High limit (°C)",
+        "tooltip": "",
+        "order": 3,
+        "width": 6,
+        "height": 1,
+        "passthru": false,
+        "outs": "end",
+        "topic": "high",
+        "topicType": "str",
+        "thumbLabel": "always",
+        "showTicks": "always",
+        "min": -10,
+        "max": 25,
+        "step": 0.5,
+        "className": "",
+        "iconPrepend": "",
+        "iconAppend": "",
+        "color": "",
+        "colorTrack": "",
+        "colorThumb": "",
+        "showTextField": false,
+        "x": 660,
+        "y": 600,
+        "wires": [
+            [
+                "c1000000000000f2"
+            ]
+        ]
+    },
+    {
+        "id": "c1000000000000f2",
+        "type": "function",
+        "z": "2cd8674e57b6b71b",
+        "name": "Build + validate config",
+        "func": "// A slider was released: combine with the other limit, validate, publish (retained).\nconst MIN_GAP = 1.0;   // must match THRESH_MIN_GAP_C in main.cpp\nconst cur = flow.get('thresh') || { low: 0, high: 4.4 };\nconst v = Number(msg.payload);\nif (!isFinite(v)) return null;\n\nconst next = { low: cur.low, high: cur.high };\nif (msg.topic === 'low') next.low = v;\nelse if (msg.topic === 'high') next.high = v;\nelse return null;\n\nif (next.high - next.low < MIN_GAP) {\n    // Reject and snap both sliders back to the last good values.\n    const err = { payload: `Low limit must be at least ${MIN_GAP} °C below the high limit.` };\n    return [null, err, { payload: cur.low }, { payload: cur.high }];\n}\n\nflow.set('thresh', next);\nreturn [{ payload: { temp_low_c: next.low, temp_high_c: next.high } }, null, null, null];",
+        "outputs": 4,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 900,
+        "y": 580,
+        "wires": [
+            [
+                "c1000000000000e9"
+            ],
+            [
+                "c1000000000000b3"
+            ],
+            [
+                "c1000000000000d1"
+            ],
+            [
+                "c1000000000000d2"
+            ]
+        ]
+    },
+    {
+        "id": "c1000000000000e9",
+        "type": "mqtt out",
+        "z": "2cd8674e57b6b71b",
+        "name": "publish config (retained)",
+        "topic": "iot/T10/config",
+        "qos": "1",
+        "retain": "true",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "a5f0c1d2e3b40020",
+        "x": 1170,
+        "y": 560,
+        "wires": []
+    },
+    {
+        "id": "c1000000000000e3",
+        "type": "mqtt in",
+        "z": "2cd8674e57b6b71b",
+        "name": "alert",
+        "topic": "iot/T10/alert",
+        "qos": "1",
+        "datatype": "json",
+        "broker": "a5f0c1d2e3b40020",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 130,
+        "y": 680,
+        "wires": [
+            [
+                "c1000000000000f4",
+                "c1000000000000b4"
+            ]
+        ]
+    },
+    {
+        "id": "c1000000000000f4",
+        "type": "function",
+        "z": "2cd8674e57b6b71b",
+        "name": "Format alert",
+        "func": "// Turn the device's alert message into a status line + popup notification.\nconst a = msg.payload;\nif (!a || typeof a.state !== 'string') return null;\nconst t = typeof a.temp_c === 'number' ? a.temp_c.toFixed(1) : '?';\nconst prev = context.get('state') || 'ok';\ncontext.set('state', a.state);\n\nlet text;\nif (a.state === 'too_warm') text = `🔥 TOO WARM: ${t} °C (limit ${a.temp_high_c} °C) - add ice / close the lid`;\nelse if (a.state === 'too_cold') text = `🧊 TOO COLD: ${t} °C (limit ${a.temp_low_c} °C) - drinks may freeze`;\nelse text = `✅ OK: ${t} °C (range ${a.temp_low_c} to ${a.temp_high_c} °C)`;\n\nlet note = null;\nif (a.state !== 'ok') note = { payload: 'Cooler alert - ' + text };\nelse if (prev !== 'ok') note = { payload: 'Back in range - ' + text };\nreturn [{ payload: text }, note];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 380,
+        "y": 680,
+        "wires": [
+            [
+                "c1000000000000b2"
+            ],
+            [
+                "c1000000000000b3"
+            ]
+        ]
+    },
+    {
+        "id": "c1000000000000b2",
+        "type": "ui-text",
+        "z": "2cd8674e57b6b71b",
+        "group": "c1000000000000a1",
+        "order": 1,
+        "width": 6,
+        "height": 1,
+        "name": "Alert status",
+        "label": "Temperature",
+        "format": "{{msg.payload}}",
+        "layout": "row-spread",
+        "style": false,
+        "font": "",
+        "fontSize": 16,
+        "color": "#717171",
+        "wrapText": true,
+        "className": "",
+        "value": "payload",
+        "valueType": "msg",
+        "x": 640,
+        "y": 660,
+        "wires": []
+    },
+    {
+        "id": "c1000000000000b3",
+        "type": "ui-notification",
+        "z": "2cd8674e57b6b71b",
+        "ui": "a5f0c1d2e3b40010",
+        "position": "top right",
+        "colorDefault": false,
+        "color": "#c62828",
+        "displayTime": "8",
+        "showCountdown": true,
+        "outputs": 1,
+        "allowDismiss": true,
+        "dismissText": "Dismiss",
+        "allowConfirm": false,
+        "confirmText": "Confirm",
+        "raw": false,
+        "className": "",
+        "name": "Temperature alert popup",
+        "x": 1180,
+        "y": 680,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "c1000000000000b4",
+        "type": "debug",
+        "z": "2cd8674e57b6b71b",
+        "name": "raw alert",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 360,
+        "y": 730,
+        "wires": []
+    },
+    {
         "id": "a5f0c1d2e3b40020",
         "type": "mqtt-broker",
         "name": "HiveMQ Cloud Lab 5",
@@ -421,7 +749,7 @@
         "page": "c100000000000012",
         "width": 6,
         "height": 1,
-        "order": 2,
+        "order": 3,
         "showTitle": true,
         "className": "",
         "visible": "true",
