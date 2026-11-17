@@ -18,7 +18,7 @@ This implementation achieves a full vertical slice:
 2. **Local Display**:
    - **SPI OLED (SSD1306)** displays live temperature, lid open/closed state, and network connectivity.
 3. **Cloud Connectivity**:
-   - **ESP32** connects via Wi-Fi and publishes JSON telemetry over **MQTT (TLS, port 8883)** to **HiveMQ Cloud**.
+   - **ESP32** connects via Wi-Fi and publishes JSON telemetry over **MQTT (TLS, port 8883)** to a cloud MQTT broker (currently **EMQX Cloud**; HiveMQ Cloud also works).
 4. **Laptop Dashboard**:
    - **Node-RED** subscribes to `iot/T10/telemetry` and displays a real-time **Temperature Gauge**, a **Temperature History Chart**, and a **Lid State Indicator** at `http://localhost:1880/dashboard/cooler`.
 
@@ -54,9 +54,9 @@ Both sensors share the ESP32 hardware I2C bus:
 | **SPI OLED** | D0 / SCK | **GPIO 18** | SPI Clock |
 | **SPI OLED** | D1 / MOSI | **GPIO 23** | SPI Data |
 | **Buzzer** | Signal | **GPIO 27** | Driven by `tone()` |
-| **LED 1 (Red)** | Anode | **GPIO 2** | Warm Alert (> 8 °C) |
-| **LED 2 (Yellow)** | Anode | **GPIO 4** | Warning (4–8 °C) |
-| **LED 3 (Green)** | Anode | **GPIO 15** | Safe Cold (≤ 4 °C) |
+| **LED 1 (Red)** | Anode | **GPIO 2** | Out of range (alert) |
+| **LED 2 (Yellow)** | Anode | **GPIO 4** | Within 1 °C of a limit |
+| **LED 3 (Green)** | Anode | **GPIO 15** | Safe (inside range) |
 
 ---
 
@@ -111,7 +111,7 @@ bool motionNow = (delta > 0.25f) || (fabsf(curr.mag - 1.0f) > 0.30f);
 - **Transition to OPEN:**
   - `lidOpen` becomes `true`.
   - The buzzer beeps a short 150 ms chime (`tone(IoTPins::BUZZER, 1800, 150)`).
-  - Telemetry is published to HiveMQ Cloud **immediately** (no waiting for the normal timer).
+  - Telemetry is published to the broker **immediately** (no waiting for the normal timer).
   - Sampling switches from **15 seconds** down to **5 seconds** (`PERIOD_FAST_MS`) to track temperature changes while open.
 - **Stationary Hold Window:**
   - A 10-second hold timer (`LID_HOLD_TIME_MS = 10000`) prevents false flapping while someone is reaching inside. Once the lid remains still for 10 seconds, it transitions back to `CLOSED`.
@@ -132,11 +132,11 @@ Open the Serial Monitor at **115200 baud**:
 ~/.platformio/penv/bin/pio device monitor -d Cooler_Project
 ```
 
-### Step 2: Provision Wi-Fi and HiveMQ Cloud Credentials
+### Step 2: Provision Wi-Fi and MQTT Broker Credentials
 On first boot, the ESP32 prompts for credentials and stores them securely in non-volatile flash (NVS) using the `Preferences` library (so secrets are never committed into git):
 1. **Wi-Fi SSID**
 2. **Wi-Fi Password** (leave empty for open networks)
-3. **MQTT Host**: your HiveMQ Cloud cluster URL (e.g. `your-cluster-id.s1.eu.hivemq.cloud`)
+3. **MQTT Host**: your broker hostname (e.g. `xxxx.ala.eu-central-1.emqxsl.com` or `xxxx.s1.eu.hivemq.cloud`)
 4. **MQTT Username**
 5. **MQTT Password**
 
@@ -149,9 +149,9 @@ On first boot, the ESP32 prompts for credentials and stores them securely in non
    ```
 2. Open `http://localhost:1880` in your web browser.
 3. Click the menu (top right) $\to$ **Import** $\to$ select `nodered/flows.json` from `Cooler_Project`.
-4. Double-click the MQTT node $\to$ edit the `HiveMQ Cloud` broker:
-   - **Connection tab**: Server = your HiveMQ cluster URL, Port = `8883`, check `Use TLS`.
-   - **Security tab**: Enter your HiveMQ username and password.
+4. Double-click the MQTT node $\to$ edit the `MQTT Broker` config:
+   - **Connection tab**: Server = your broker hostname, Port = `8883`, check `Use TLS`.
+   - **Security tab**: Enter your broker username and password.
 5. Click **Deploy**.
 6. Open the live dashboard at:
    ```

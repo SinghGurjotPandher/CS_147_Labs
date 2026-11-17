@@ -14,7 +14,7 @@
 // CS 147 Project: Cooler Temperature Change Identifier
 // Team 10: Lee, Caden; Wu, Daniel Wenxi; Pandher, Gurjot Singh
 //
-// Vertical Slice: BMP280 (Temp) + MPU-6050 (Motion / Lid Open) -> ESP32 -> HiveMQ Cloud -> Node-RED
+// Vertical Slice: BMP280 (Temp) + MPU-6050 (Motion / Lid Open) -> ESP32 -> MQTT broker (TLS) -> Node-RED
 // Topics:
 //   iot/T10/telemetry  (JSON telemetry: temp_c, motion_g, lid_open, etc.)
 //   iot/T10/status     ("online" / "offline" Last Will)
@@ -249,7 +249,7 @@ void runProvisioning() {
   } while (creds.wifiSsid.length() == 0);
   creds.wifiPass = iotAsk("Wi-Fi password (empty if open):");
   do {
-    creds.mqttHost = iotCleanHost(iotAsk("MQTT host (HiveMQ Cluster URL):"));
+    creds.mqttHost = iotCleanHost(iotAsk("MQTT host (broker URL):"));
   } while (creds.mqttHost.length() == 0);
   do {
     creds.mqttUser = iotAsk("MQTT username:");
@@ -314,11 +314,14 @@ void updateAlertLeds() {
   digitalWrite(IoTPins::LED_3, (!red && !yellow) ? HIGH : LOW);
 }
 
+uint32_t secondBeepAtMs = 0;  // non-zero = second warm beep pending (played from loop())
+
 void beepAlert(TempAlert a) {
   // Warm: two high beeps. Cold: one long low beep.
   if (a == TempAlert::TOO_WARM) {
-    tone(IoTPins::BUZZER, 2500, 120); delay(180);
     tone(IoTPins::BUZZER, 2500, 120);
+    secondBeepAtMs = millis() + 180;  // no delay(): loop() plays the second beep
+    if (secondBeepAtMs == 0) secondBeepAtMs = 1;
   } else if (a == TempAlert::TOO_COLD) {
     tone(IoTPins::BUZZER, 900, 400);
   }
@@ -351,8 +354,9 @@ void checkTemperature() {
       lastAlertBeepMs = millis();
     }
     publishAlertState();
-    if (mqtt.connected()) publishTelemetry();
+    if (mqtt.connected()) { if (publishTelemetry()) pubOk++; else pubFail++; }
   } else if (tempAlert != TempAlert::OK && millis() - lastAlertBeepMs >= ALERT_REMINDER_MS) {
+    beepAlert(tempAlert);
     lastAlertBeepMs = millis();
   }
 
@@ -426,7 +430,7 @@ void publishThresholdConfig() {
 // ============================================================================================
 
 void configureMqtt() {
-  // Disables TLS certificate validation (needed for HiveMQ Cloud on ESP32 without root CA bundle)
+  // Disables TLS certificate validation (no root CA is embedded yet; see setCACert)
   net.setInsecure();
   mqtt.setServer(creds.mqttHost.c_str(), MQTT_PORT);
   mqtt.setKeepAlive(MQTT_KEEPALIVE_S);
@@ -512,7 +516,7 @@ void maintainMqtt() {
   }
 }
 
-// Publish telemetry JSON to HiveMQ Cloud
+// Publish telemetry JSON to the MQTT broker
 bool publishTelemetry() {
   if (!mqtt.connected()) return false;
 
@@ -684,6 +688,12 @@ void loop() {
   maintainWiFi();
   maintainMqtt();
   mqtt.loop();
+
+  // Second beep of the "too warm" pattern (scheduled by beepAlert, avoids delay())
+  if (secondBeepAtMs && (int32_t)(millis() - secondBeepAtMs) >= 0) {
+    secondBeepAtMs = 0;
+    tone(IoTPins::BUZZER, 2500, 120);
+  }
 
   // Poll MPU-6050 accelerometer for motion / lid events every 100 ms
   static uint32_t lastMotionPoll = 0;
