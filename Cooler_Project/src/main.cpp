@@ -31,7 +31,15 @@ constexpr uint32_t BACKOFF_MAX_MS     = 30000;
 // Sampling rates:
 constexpr uint32_t PERIOD_NORMAL_MS   = 15000;  // Standard cooler monitoring (every 15 s)
 constexpr uint32_t PERIOD_FAST_MS     = 5000;   // Fast monitoring when lid is open (every 5 s)
-constexpr uint32_t LID_HOLD_TIME_MS   = 10000;  // Keep lid_open active for at least 10 s after motion
+
+// Lid detection (tilt angle vs. the closed-lid baseline captured at startup / button press)
+constexpr float LID_OPEN_DEG = 25.0f; //threshold of difference past baseline
+constexpr float LID_CLOSED_DEG = 10.0f; //acceptable zone for being closed
+constexpr uint32_t LID_OPEN_DEBOUNCE_MS = 300;   //Open debounce is shorter since generally open time <<<< closed time
+constexpr uint32_t LID_CLOSED_DEBOUNCE_MS = 2000;
+constexpr float LID_EMA_ALPHA = 0.3f; // smoothing per 100 ms sample (higher = faster)
+constexpr uint8_t CALIB_SAMPLES = 20; // averaged readings for the baseline (~0.5 s)
+constexpr uint32_t BUTTON_DEBOUNCE_MS  = 50;
 
 // Threshold
 constexpr float DEFAULT_TEMP_LOW_C = 0.0f;
@@ -89,8 +97,12 @@ uint32_t pubOk = 0, pubFail = 0, reconnects = 0;
 
 // Lid & Motion State
 bool lidOpen = false;
-uint32_t lidOpenedAtMs = 0;
 AccelG lastAccel = {0, 0, 1.0f, 1.0f};
+AccelG lidBaseline = {0, 0, 1.0f, 1.0f};  // gravity direction with the lid closed
+AccelG lidSmoothed = {0, 0, 1.0f, 1.0f};  // EMA-filtered current reading
+bool   lidCalibrated = false;
+float  lidAngleDeg = 0.0f;                // smoothed angle away from the baseline
+uint32_t lidCandidateSinceMs = 0;         // when the reading first crossed the opposite threshold
 
 // Temperature & Threshold State
 enum class TempAlert : uint8_t { OK, TOO_COLD, TOO_WARM };
@@ -159,43 +171,94 @@ bool readAccel(AccelG& a) {
   return true;
 }
 
-// Check for lid movement or tilt change
+// Angle (degrees) between two acceleration vectors
+float angleBetweenDeg(const AccelG& a, const AccelG& b) {
+  float denom = a.mag * b.mag;
+  if (denom < 1e-6f) return 0.0f;
+  float c = (a.x * b.x + a.y * b.y + a.z * b.z) / denom;
+  c = constrain(c, -1.0f, 1.0f);
+  return acosf(c) * 180.0f / PI;
+}
+
+// Average a short burst of readings and store it as the closed base
+// Called once in setup() and again whenever BUTTON_1 (32) is pressed
+bool calibrateLid() {
+  if (!mpuOk) return false;
+  AccelG sum = {0, 0, 0, 0};
+  uint8_t got = 0;
+  for (uint8_t i = 0; i < CALIB_SAMPLES; ++i) {
+    AccelG a;
+    if (readAccel(a)) { sum.x += a.x; sum.y += a.y; sum.z += a.z; got++; }
+    delay(25);
+  }
+  if (got < CALIB_SAMPLES / 2) {
+    Serial.println("Lid calibration FAILED (MPU-6050 read errors)");
+    return false;
+  }
+  lidBaseline.x = sum.x / got;
+  lidBaseline.y = sum.y / got;
+  lidBaseline.z = sum.z / got;
+  lidBaseline.mag = sqrtf(lidBaseline.x * lidBaseline.x + lidBaseline.y * lidBaseline.y +
+                          lidBaseline.z * lidBaseline.z);
+  lidSmoothed = lidBaseline;
+  lastAccel = lidBaseline;
+  lidAngleDeg = 0.0f;
+  lidOpen = false;
+  lidCandidateSinceMs = 0;
+  lidCalibrated = true;
+  Serial.printf("Lid baseline set: x=%.3f y=%.3f z=%.3f g (lid should be CLOSED)\n",
+                lidBaseline.x, lidBaseline.y, lidBaseline.z);
+  return true;
+}
+
+// Compare the smoothed tilt to the baseline
 bool updateLidState(bool& stateChanged) {
   stateChanged = false;
-  if (!mpuOk) return lidOpen;
+  if (!mpuOk || !lidCalibrated) return lidOpen;
 
   AccelG curr;
   if (!readAccel(curr)) return lidOpen;
-
-  // Calculate motion delta relative to previous reading
-  float delta = fabsf(curr.mag - lastAccel.mag) +
-                fabsf(curr.x - lastAccel.x) * 0.5f +
-                fabsf(curr.y - lastAccel.y) * 0.5f;
-
   lastAccel = curr;
 
-  // Motion detected: sudden acceleration delta > 0.25g or net magnitude deviation
-  bool motionNow = (delta > 0.25f) || (fabsf(curr.mag - 1.0f) > 0.30f);
+  lidSmoothed.x += LID_EMA_ALPHA * (curr.x - lidSmoothed.x);
+  lidSmoothed.y += LID_EMA_ALPHA * (curr.y - lidSmoothed.y);
+  lidSmoothed.z += LID_EMA_ALPHA * (curr.z - lidSmoothed.z);
+  lidSmoothed.mag = sqrtf(lidSmoothed.x * lidSmoothed.x + lidSmoothed.y * lidSmoothed.y +
+                          lidSmoothed.z * lidSmoothed.z);
+  lidAngleDeg = angleBetweenDeg(lidSmoothed, lidBaseline);
 
-  if (motionNow) {
-    lidOpenedAtMs = millis();
-    if (!lidOpen) {
-      lidOpen = true;
-      stateChanged = true;
-      Serial.println(">>> LID OPEN DETECTED (MPU-6050 Motion) <<<");
-      // Short buzzer beep on lid open (proposal feature)
-      tone(IoTPins::BUZZER, 1800, 150);
-    }
-  } else if (lidOpen) {
-    // If no motion for LID_HOLD_TIME_MS, consider the lid stationary/closed
-    if (millis() - lidOpenedAtMs >= LID_HOLD_TIME_MS) {
-      lidOpen = false;
-      stateChanged = true;
-      Serial.println(">>> LID CLOSED / IDLE <<<");
-    }
+  // Is the reading on the "other side" of the hysteresis band from the current state?
+  bool wantsFlip = lidOpen ? (lidAngleDeg < LID_CLOSED_DEG) : (lidAngleDeg > LID_OPEN_DEG);
+  if (!wantsFlip) { lidCandidateSinceMs = 0; return lidOpen; }
+
+  uint32_t now = millis();
+  if (lidCandidateSinceMs == 0) lidCandidateSinceMs = now ? now : 1;
+  uint32_t needMs = lidOpen ? LID_CLOSED_DEBOUNCE_MS : LID_OPEN_DEBOUNCE_MS;
+  if (now - lidCandidateSinceMs < needMs) return lidOpen;
+
+  lidOpen = !lidOpen;
+  lidCandidateSinceMs = 0;
+  stateChanged = true;
+  if (lidOpen) {
+    Serial.printf(">>> LID OPEN (%.1f deg from baseline) <<<\n", lidAngleDeg);
+    tone(IoTPins::BUZZER, 1800, 150);
+  } else {
+    Serial.printf(">>> LID CLOSED (%.1f deg from baseline) <<<\n", lidAngleDeg);
   }
-
   return lidOpen;
+}
+
+// BUTTON_1 (GPIO 32, INPUT_PULLUP, pressed = LOW): re-capture the closed-lid baseline
+bool pollCalibrateButton() {
+  static bool stable = HIGH, lastRaw = HIGH;
+  static uint32_t changedAt = 0;
+  bool raw = digitalRead(IoTPins::BUTTON_1);
+  if (raw != lastRaw) { lastRaw = raw; changedAt = millis(); }
+  if (raw != stable && millis() - changedAt >= BUTTON_DEBOUNCE_MS) {
+    stable = raw;
+    if (stable == LOW) return true;  // pressed
+  }
+  return false;
 }
 
 // ============================================================================================
@@ -314,13 +377,13 @@ void updateAlertLeds() {
   digitalWrite(IoTPins::LED_3, (!red && !yellow) ? HIGH : LOW);
 }
 
-uint32_t secondBeepAtMs = 0;  // non-zero = second warm beep pending (played from loop())
+uint32_t secondBeepAtMs = 0; 
 
 void beepAlert(TempAlert a) {
   // Warm: two high beeps. Cold: one long low beep.
   if (a == TempAlert::TOO_WARM) {
     tone(IoTPins::BUZZER, 2500, 120);
-    secondBeepAtMs = millis() + 180;  // no delay(): loop() plays the second beep
+    secondBeepAtMs = millis() + 180;
     if (secondBeepAtMs == 0) secondBeepAtMs = 1;
   } else if (a == TempAlert::TOO_COLD) {
     tone(IoTPins::BUZZER, 900, 400);
@@ -534,13 +597,14 @@ bool publishTelemetry() {
   char buf[320];
   snprintf(buf, sizeof buf,
            "{\"seq\":%lu,\"temp_c\":%s,\"press_hpa\":%s,\"motion_g\":%.2f,"
-           "\"lid_open\":%s,\"temp_low_c\":%.1f,\"temp_high_c\":%.1f,\"alert\":\"%s\","
+           "\"lid_open\":%s,\"lid_angle_deg\":%.1f,\"temp_low_c\":%.1f,\"temp_high_c\":%.1f,\"alert\":\"%s\","
            "\"rssi\":%d,\"uptime_s\":%lu}",
            (unsigned long)++seqNo,
            tempStr,
            pressStr,
            lastAccel.mag,
            lidOpen ? "true" : "false",
+           lidAngleDeg,
            tempLowC,
            tempHighC,
            tempAlertText(tempAlert),
@@ -559,7 +623,9 @@ bool publishTelemetry() {
 // ============================================================================================
 
 void printHelp() {
-  Serial.println("Commands: HELP | STATUS | PUB | OPEN (simulate lid) | THRESH <low> <high> | PROVISION | FORGET");
+  Serial.println("Commands: HELP | STATUS | PUB | OPEN (simulate lid) | CALIBRATE (lid closed) | "
+                 "THRESH <low> <high> | PROVISION | FORGET");
+  Serial.println("Button on GPIO 32: re-capture the closed-lid baseline");
 }
 
 void printStatus() {
@@ -569,7 +635,8 @@ void printStatus() {
   Serial.print("  MQTT : "); Serial.println(mqttStateText(mqtt.state()));
   Serial.print("  BMP280: "); Serial.println(bmpOk ? "OK" : "NOT FOUND");
   Serial.print("  MPU6050: "); Serial.println(mpuOk ? "OK" : "NOT FOUND");
-  Serial.print("  Lid State: "); Serial.println(lidOpen ? "OPEN" : "CLOSED");
+  Serial.print("  Lid State: "); Serial.print(lidOpen ? "OPEN" : "CLOSED");
+  Serial.printf("  (%.1f deg from baseline%s)\n", lidAngleDeg, lidCalibrated ? "" : ", NOT calibrated");
   Serial.printf("  Temp: %.2f C  Thresholds: %.1f .. %.1f C  Alert: %s\n",
                 lastTempC, tempLowC, tempHighC, tempAlertText(tempAlert));
   Serial.print("  Published ok/failed: "); Serial.print(pubOk); Serial.print("/"); Serial.println(pubFail);
@@ -594,11 +661,19 @@ void handleCommand(String line) {
     return;
   }
   if (line == "OPEN") {
+    // Closes again on its own after LID_CLOSED_DEBOUNCE_MS if the real lid is still shut
     lidOpen = true;
-    lidOpenedAtMs = millis();
+    lidCandidateSinceMs = 0;
     tone(IoTPins::BUZZER, 1800, 150);
     Serial.println("Simulated Lid OPEN event");
     if (publishTelemetry()) pubOk++; else pubFail++;
+    return;
+  }
+  if (line == "CALIBRATE") {
+    if (calibrateLid()) {
+      tone(IoTPins::BUZZER, 2200, 80);
+      if (mqtt.connected()) { if (publishTelemetry()) pubOk++; else pubFail++; }
+    }
     return;
   }
   if (line.startsWith("THRESH")) {
@@ -641,6 +716,7 @@ void setup() {
   pinMode(IoTPins::LED_2, OUTPUT);
   pinMode(IoTPins::LED_3, OUTPUT);
   pinMode(IoTPins::BUZZER, OUTPUT);
+  pinMode(IoTPins::BUTTON_1, INPUT_PULLUP);  // lid baseline reset button (to GND)
 
   // Scan I2C to verify sensors
   iotI2CScan();
@@ -652,6 +728,10 @@ void setup() {
   // Initialize MPU-6050
   mpuOk = initMPU6050();
   Serial.println(mpuOk ? "MPU-6050 Accelerometer initialized" : "MPU-6050 not found");
+  if (mpuOk) {
+    iotDisplayLines("Cooler " TEAM_ID, "Calibrating lid...", "keep lid CLOSED");
+    calibrateLid();
+  }
 
   uint64_t chip = ESP.getEfuseMac();
   char idbuf[32];
@@ -689,13 +769,22 @@ void loop() {
   maintainMqtt();
   mqtt.loop();
 
-  // Second beep of the "too warm" pattern (scheduled by beepAlert, avoids delay())
+  // Second beep of the "too warm" pattern
   if (secondBeepAtMs && (int32_t)(millis() - secondBeepAtMs) >= 0) {
     secondBeepAtMs = 0;
     tone(IoTPins::BUZZER, 2500, 120);
   }
 
-  // Poll MPU-6050 accelerometer for motion / lid events every 100 ms
+  // GPIO 32 button: re-capture the closed-lid baseline
+  if (pollCalibrateButton() && mpuOk) {
+    iotDisplayLines("Cooler " TEAM_ID, "Calibrating lid...", "keep lid CLOSED");
+    if (calibrateLid()) {
+      tone(IoTPins::BUZZER, 2200, 80);
+      if (mqtt.connected()) { if (publishTelemetry()) pubOk++; else pubFail++; }
+    }
+  }
+
+  // Poll MPU-6050 accelerometer for lid tilt every 100 ms
   static uint32_t lastMotionPoll = 0;
   if (iotEvery(100, lastMotionPoll)) {
     bool stateChanged = false;
@@ -736,7 +825,10 @@ void loop() {
     } else {
       line2 = "T:" + String(lastTempC, 1) + "C [" + String(tempLowC, 1) + "," + String(tempHighC, 1) + "]";
     }
-    String line3 = lidOpen ? "Lid: OPEN (!)" : "Lid: CLOSED";
+    String line3;
+    if (!mpuOk)              line3 = "Lid: no sensor";
+    else if (!lidCalibrated) line3 = "Lid: press D32 cal";
+    else line3 = String(lidOpen ? "Lid: OPEN " : "Lid: CLOSED ") + String(lidAngleDeg, 0) + "deg";
     String line4 = mqtt.connected() ? ("MQTT: OK | " + String(pubOk) + " msgs")
                                     : (w ? "MQTT: retrying" : "WiFi: down");
     iotDisplayLines(line1, line2, line3, line4);
