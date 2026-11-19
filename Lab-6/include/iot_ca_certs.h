@@ -7,19 +7,46 @@
 // SHA-256 fingerprint: 96:BC:EC:06:26:49:76:F3:74:60:77:9A:CF:28:C5:A7:CF:E8:A3:C0:AA:E1:1A:8F:FC:EE:05:C0:BD:DF:08:C6
 // Valid until Jun 4 2035. A root CA certificate is public: it is fine to commit it.
 
-// TODO 1: replace the placeholder below with the ISRG Root X1 certificate (PEM), one
-//         quoted line per PEM line, each ending in \n, exactly like WRONG_CA_PEM below.
-//         Get it from https://letsencrypt.org/certs/isrgrootx1.pem and check its fingerprint
-//         (Part A, step 2). With the placeholder, the TLS handshake cannot succeed.
+// TODO 1 (done): ISRG Root X1, downloaded from https://letsencrypt.org/certs/isrgrootx1.pem.
+//         Fingerprint checked with: openssl x509 -in isrgrootx1.pem -noout -fingerprint -sha256
+//         -> 96:BC:EC:06:...:BD:DF:08:C6 (matches the value above).
 static const char ISRG_ROOT_X1_PEM[] =
 "-----BEGIN CERTIFICATE-----\n"
-"PASTE THE ISRG ROOT X1 CERTIFICATE HERE\n"
+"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\n"
 "-----END CERTIFICATE-----\n";
 
-// A real root CA that did NOT sign your broker's certificate. Used by the
-// console command "CA WRONG" to show that verification really happens:
-// the TLS handshake must fail with this one.
-static const char WRONG_CA_PEM[] =  // DigiCert Global Root G2
+// DigiCert Global Root G2 (same file EMQX provides as emqxsl-ca.crt). SHA-256 fingerprint:
+// CB:3C:CB:B7:60:31:E5:E0:13:8F:8D:D3:9A:23:F9:DE:47:FF:C3:5E:43:C1:14:4C:EA:27:D4:6A:5A:B1:CB:5F
+// Valid until Jan 15 2038.
+static const char DIGICERT_GLOBAL_ROOT_G2_PEM[] =
 "-----BEGIN CERTIFICATE-----\n"
 "MIIDjjCCAnagAwIBAgIQAzrx5qcRqaC7KGSxHQn65TANBgkqhkiG9w0BAQsFADBh\n"
 "MQswCQYDVQQGEwJVUzEVMBMGA1UEChMMRGlnaUNlcnQgSW5jMRkwFwYDVQQLExB3\n"
@@ -42,3 +69,19 @@ static const char WRONG_CA_PEM[] =  // DigiCert Global Root G2
 "pLiaWN0bfVKfjllDiIGknibVb63dDcY3fe0Dkhvld1927jyNxF1WW6LZZm6zNTfl\n"
 "MrY=\n"
 "-----END CERTIFICATE-----\n";
+
+// ---------------------------------------------------------------------------------------------
+// Which root verifies OUR broker. The starter assumed HiveMQ Cloud (Let's Encrypt -> ISRG Root X1),
+// but this team's broker is EMQX Cloud (*.emqxsl.com). Chain, from
+//   openssl s_client -connect <host>.emqxsl.com:8883 -servername <host>.emqxsl.com -showcerts
+//   0 *.ala.eu-central-1.emqxsl.com          <- issued by Encryption Everywhere DV TLS CA - G2
+//   1 Encryption Everywhere DV TLS CA - G2   <- issued by DigiCert Global Root G2
+//   2 DigiCert Global Root G2 (cross-signed) <- issued by DigiCert Global Root CA
+// We trust DigiCert Global Root G2 (the CA EMQX publishes): it signs the broker's intermediate.
+// The "CA WRONG" demo uses ISRG Root X1, a real root that did NOT sign this broker's chain,
+// so the handshake must fail with it.
+// ---------------------------------------------------------------------------------------------
+static const char* const BROKER_CA_PEM  = DIGICERT_GLOBAL_ROOT_G2_PEM;
+static const char* const BROKER_CA_NAME = "DigiCert Global Root G2";
+static const char* const WRONG_CA_PEM   = ISRG_ROOT_X1_PEM;
+static const char* const WRONG_CA_NAME  = "ISRG Root X1";

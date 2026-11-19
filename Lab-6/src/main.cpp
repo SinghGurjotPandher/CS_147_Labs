@@ -31,7 +31,7 @@
 // Serial commands while running: HELP, STATUS, PUB, PUBKEY, CA GOOD, CA WRONG, PROVISION, FORGET
 
 // ---------------- Team settings (not secret) ----------------
-#define TEAM_ID "T00"   // your team number from Canvas, e.g. "T07"
+#define TEAM_ID "T10"   // your team number from Canvas, e.g. "T07"
 
 constexpr uint16_t MQTT_PORT        = 8883;    // MQTT over TLS
 constexpr uint16_t MQTT_KEEPALIVE_S = 15;
@@ -162,7 +162,17 @@ void configureMqtt() {
   //         Use WRONG_CA_PEM instead when useWrongCa is true (console command CA WRONG),
   //         and print which CA you are using.
   // From Lab 5: encrypted but the broker is NOT verified. Replace this line.
-  net.setInsecure();
+
+  // Our broker is EMQX Cloud -> DigiCert Global Root G2 (see include/iot_ca_certs.h).
+  if (useWrongCa) {
+    net.setCACert(WRONG_CA_PEM);
+    Serial.print("TLS: using WRONG CA ("); Serial.print(WRONG_CA_NAME);
+    Serial.println("), handshake should FAIL");
+  } else {
+    net.setCACert(BROKER_CA_PEM);
+    Serial.print("TLS: using CA "); Serial.print(BROKER_CA_NAME);
+    Serial.println(" (broker certificate will be verified)");
+  }
 
   mqtt.setServer(creds.mqttHost.c_str(), MQTT_PORT);   // pointer kept: creds must stay put
   mqtt.setKeepAlive(MQTT_KEEPALIVE_S);
@@ -270,15 +280,37 @@ void initSecureElement() {
   //         lock() or createNewKeyPair(): locking is permanent and the kit is reused.
   //         Also print the serial number (atecc.serialNumber, SERIAL_NUMBER_SIZE bytes, use toHex)
   //         and the three lock flags (configLockStatus, dataOTPLockStatus, slot0LockStatus).
-  //         Replace the two placeholder lines below.
-  Serial.println("ATECC608A found. TODO 3: lock status not checked yet. Continuing without signing.");
-  return;
+  if (!atecc.readConfigZone(false)) {   // READ only
+    Serial.println("ATECC608A: could not read the config zone. Continuing without signing.");
+    return;
+  }
 
   // TODO 4: read the public key that matches the private key in slot 0 with
   //         atecc.generatePublicKey(0, false). It lands in atecc.publicKey64Bytes (X||Y).
   //         Copy it to devicePubKey, print it as hex, and set eccSigning = true.
   //         (generatePublicKey computes the public half; the private key never leaves the chip.)
 
+  char snHex[2 * SERIAL_NUMBER_SIZE + 1];
+  toHex(atecc.serialNumber, SERIAL_NUMBER_SIZE, snHex);
+  Serial.print("ATECC608A serial: "); Serial.println(snHex);
+  Serial.print("  config locked  : "); Serial.println(atecc.configLockStatus  ? "yes" : "no");
+  Serial.print("  data/OTP locked: "); Serial.println(atecc.dataOTPLockStatus ? "yes" : "no");
+  Serial.print("  slot 0 locked  : "); Serial.println(atecc.slot0LockStatus   ? "yes" : "no");
+
+  if (!atecc.configLockStatus || !atecc.dataOTPLockStatus) {
+    Serial.println("ATECC608A NOT PROVISIONED — ask a TA (do not lock it yourself)");
+    return;
+  }
+
+  if (!atecc.generatePublicKey(0, false)) {
+    Serial.println("ATECC608A: could not read the slot 0 public key. Continuing without signing.");
+    return;
+  }
+  memcpy(devicePubKey, atecc.publicKey64Bytes, sizeof devicePubKey);
+  char pkHex[129];
+  toHex(devicePubKey, sizeof devicePubKey, pkHex);
+  Serial.print("Device public key (X||Y): "); Serial.println(pkHex);
+  eccSigning = true;
 }
 
 // Sign the exact payload bytes. sigHex needs 129 chars. Returns false on any error.
@@ -287,13 +319,16 @@ bool signPayload(const char* payload, char* sigHex) {
   //         mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), in, len, digest).
   //         It returns 0 on success.
   uint8_t digest[32] = {0};
-  (void)payload;
+  const mbedtls_md_info_t* sha256 = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+  if (sha256 == nullptr ||
+      mbedtls_md(sha256, (const uint8_t*)payload, strlen(payload), digest) != 0) {
+    return false;
+  }
 
   // TODO 6: let the chip sign the digest with the slot 0 key: atecc.createSignature(digest, 0).
-  //         The 64-byte signature (r||s) is in atecc.signature; convert it to hex in sigHex.
-  (void)digest;
-  (void)sigHex;
-  return false;
+  if (!atecc.createSignature(digest, 0)) return false;
+  toHex(atecc.signature, 64, sigHex);
+  return true;
 }
 
 // ============================================================================================
@@ -354,7 +389,7 @@ void printStatus() {
   printCredentials();
   Serial.print("  Wi-Fi: "); Serial.println(WiFi.status() == WL_CONNECTED ? "connected" : "down");
   Serial.print("  MQTT : "); Serial.println(mqttStateText(mqtt.state()));
-  Serial.print("  TLS CA: "); Serial.println(useWrongCa ? "WRONG CA (demo)" : "ISRG Root X1");
+  Serial.print("  TLS CA: "); Serial.println(useWrongCa ? WRONG_CA_NAME : BROKER_CA_NAME);
   Serial.print("  signing: "); Serial.println(eccSigning ? "ATECC608A slot 0" : "off");
   Serial.print("  published ok/failed: "); Serial.print(pubOk); Serial.print("/"); Serial.print(pubFail);
   Serial.print("  signed ok/failed: "); Serial.print(sigOk); Serial.print("/"); Serial.println(sigFail);
