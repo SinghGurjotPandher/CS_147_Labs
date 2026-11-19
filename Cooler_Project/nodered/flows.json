@@ -129,7 +129,7 @@
             }
         ],
         "min": -5,
-        "max": 35,
+        "max": 50,
         "sizeThickness": "",
         "sizeGap": "",
         "sizeKeyThickness": "",
@@ -206,9 +206,9 @@
         "id": "295e0f26a3817b7f",
         "type": "function",
         "z": "2cd8674e57b6b71b",
-        "name": "Extract Lid & Motion",
-        "func": "if (msg.payload) {\n    const isOpen = msg.payload.lid_open === true || msg.payload.lid_open === \"true\";\n    const lidText = isOpen ? \"⚠️ LID OPEN\" : \"✅ LID CLOSED\";\n    const motionText = (msg.payload.motion_g !== undefined ? msg.payload.motion_g : 1.0) + \" g\";\n    return [\n        { payload: lidText },\n        { payload: motionText }\n    ];\n}\nreturn [null, null];",
-        "outputs": 2,
+        "name": "Extract Lid State",
+        "func": "if (msg.payload) {\n    const isOpen = msg.payload.lid_open === true || msg.payload.lid_open === \"true\";\n    return { payload: isOpen ? \"⚠️ LID OPEN\" : \"✅ LID CLOSED\" };\n}\nreturn null;",
+        "outputs": 1,
         "timeout": 0,
         "noerr": 0,
         "initialize": "",
@@ -219,9 +219,6 @@
         "wires": [
             [
                 "4086ec2dd64d2882"
-            ],
-            [
-                "9a2474754e3475fd"
             ]
         ]
     },
@@ -247,30 +244,6 @@
         "valueType": "msg",
         "x": 650,
         "y": 240,
-        "wires": []
-    },
-    {
-        "id": "9a2474754e3475fd",
-        "type": "ui-text",
-        "z": "2cd8674e57b6b71b",
-        "group": "c100000000000013",
-        "order": 3,
-        "width": 6,
-        "height": 1,
-        "name": "Motion Display",
-        "label": "MPU-6050 Motion",
-        "format": "{{msg.payload}}",
-        "layout": "row-spread",
-        "style": false,
-        "font": "",
-        "fontSize": 16,
-        "color": "#717171",
-        "wrapText": false,
-        "className": "",
-        "value": "payload",
-        "valueType": "msg",
-        "x": 650,
-        "y": 280,
         "wires": []
     },
     {
@@ -300,7 +273,7 @@
         "type": "ui-text",
         "z": "2cd8674e57b6b71b",
         "group": "c100000000000013",
-        "order": 4,
+        "order": 3,
         "width": 6,
         "height": 1,
         "name": "Device status text",
@@ -487,7 +460,7 @@
         "thumbLabel": "always",
         "showTicks": "always",
         "min": -10,
-        "max": 25,
+        "max": 50,
         "step": 0.5,
         "className": "",
         "iconPrepend": "",
@@ -522,7 +495,7 @@
         "thumbLabel": "always",
         "showTicks": "always",
         "min": -10,
-        "max": 25,
+        "max": 50,
         "step": 0.5,
         "className": "",
         "iconPrepend": "",
