@@ -18,3 +18,9 @@ Topics: `iot/<TEAM_ID>/telemetry` (signed bytes), `iot/<TEAM_ID>/telemetry/sig`,
 `iot/<TEAM_ID>/status` (retained, Last Will).
 
 Wiring: same kit as Lab 5. ATECC608A Qwiic breakout on I2C (SDA 21, SCL 22) at 0x60, next to the BMP280 (0x76).
+
+
+
+HOW TO TALK TO THE DEVICE:
+
+Console: `HELP`, `STATUS`, `PUB`, `PUBKEY`, `CA GOOD`, `CA WRONG`, `PROVISION`, `FORGET`.
