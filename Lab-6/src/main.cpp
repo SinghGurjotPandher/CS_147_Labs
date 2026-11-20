@@ -309,7 +309,7 @@ void initSecureElement() {
   memcpy(devicePubKey, atecc.publicKey64Bytes, sizeof devicePubKey);
   char pkHex[129];
   toHex(devicePubKey, sizeof devicePubKey, pkHex);
-  Serial.print("Device public key (X||Y): "); Serial.println(pkHex);
+  Serial.println("Device public key (P-256, X||Y, slot 0):"); Serial.println(pkHex);
   eccSigning = true;
 }
 
