@@ -1,0 +1,10 @@
+boot,uptime_s,epoch,event,temp_c,lid_angle_deg,detail
+3,0,0,BOOT,,,reset=software build=Nov 23 2026_01:23:01
+3,0,0,SENSORS,,,bmp280=1 mpu6050=1
+3,1,0,CALIBRATE,,0.0,x=0.229 y=-0.138 z=0.941
+3,4,0,TEMP_ALERT,23.72,0.0,from=ok to=too_cold low=24.0 high=25.0
+3,6,0,WIFI_UP,23.72,0.1,rssi=-83
+3,7,0,MQTT_UP,23.72,0.1,state=0
+3,8,1795426549,TIME_SYNC,23.72,0.1,epoch=1795426549
+3,33,1795426574,THRESHOLDS,23.75,0.2,low=-2.0 high=4.4 source=serial
+3,33,1795426574,TEMP_ALERT,23.75,0.2,from=too_cold to=too_warm low=-2.0 high=4.4

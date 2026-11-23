@@ -1,0 +1,2 @@
+boot,uptime_s,epoch,temp_c,press_hpa,lid_open,lid_angle_deg,accel_g,alert,temp_low_c,temp_high_c,wifi,rssi,mqtt,pub_ok,pub_fail,reconnects,free_heap,min_heap,bmp_err,mpu_err
+3,30,1795426571,23.75,1012.48,0,0.2,0.975,too_cold,24.0,25.0,1,-81,1,2,0,1,189684,181448,0,0

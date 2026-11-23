@@ -1,0 +1,4 @@
+boot,uptime_s,epoch,event,temp_c,lid_angle_deg,detail
+1,0,0,BOOT,,,reset=power_on build=Nov 23 2026_01:23:01
+1,0,0,SENSORS,,,bmp280=1 mpu6050=1
+1,1,0,CALIBRATE,,0.0,x=0.230 y=-0.138 z=0.942

@@ -1,0 +1,42 @@
+{
+  "has_wall_clock": true,
+  "estimated_boots": [
+    1,
+    2
+  ],
+  "start_utc": "2026-11-23T09:36:11Z",
+  "end_utc": "2026-11-23T09:38:31Z",
+  "duration_s": 140,
+  "duration_h": 0.04,
+  "samples": 4,
+  "events": 48,
+  "malformed_rows_skipped": 0,
+  "logging_coverage_pct": 99.29,
+  "gaps": 1,
+  "longest_gap_s": 91,
+  "reboots": 6,
+  "reboot_reasons": {
+    "power_on": 5,
+    "software": 1
+  },
+  "temp_min_c": 23.75,
+  "temp_max_c": 23.89,
+  "temp_mean_c": 23.84,
+  "time_in_range_pct": 0.0,
+  "time_too_warm_pct": 68.35,
+  "time_too_cold_pct": 31.65,
+  "temp_alerts": 7,
+  "lid_openings": 2,
+  "lid_total_open_s": 6.6,
+  "lid_median_open_s": 3.3,
+  "lid_longest_open_s": 3.3,
+  "wifi_uptime_pct": 100.0,
+  "mqtt_uptime_pct": 100.0,
+  "mqtt_disconnects": 0,
+  "rssi_median_dbm": -79.5,
+  "messages_published": 9,
+  "publish_failures": 0,
+  "min_free_heap_bytes": 180432,
+  "bmp280_read_errors": 0,
+  "mpu6050_read_errors": 0
+}

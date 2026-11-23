@@ -1,0 +1,3 @@
+start_elapsed_h,end_elapsed_h,start_utc,open_s,temp_start_c,temp_end_c,note
+0.0225,0.0233,2026-11-23T09:36:55Z,3.3,23.86,23.88,sensor
+0.0239,0.0247,2026-11-23T09:37:00Z,3.3,23.88,23.87,sensor

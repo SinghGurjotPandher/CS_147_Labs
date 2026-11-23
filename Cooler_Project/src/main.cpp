@@ -9,6 +9,7 @@
 #include "iot_common.h"
 #include "iot_display.h"
 #include "iot_provision.h"
+#include "cooler_log.h"
 
 // ============================================================================================
 // CS 147 Project: Cooler Temperature Change Identifier
@@ -51,6 +52,17 @@ constexpr float THRESH_ABS_MIN_C = -40.0f;
 constexpr float THRESH_ABS_MAX_C = 85.0f;
 constexpr uint32_t TEMP_CHECK_MS = 2000;
 constexpr uint32_t ALERT_REMINDER_MS = 60000; // Re-beep every minute while still in alert
+
+// Unattended run / logging
+constexpr uint32_t LOG_PERIOD_MS       = 30000;   // normal log interval
+constexpr uint32_t LOG_FAST_PERIOD_MS  = 5000;    // log interval just after the lid opens
+constexpr uint32_t LOG_FAST_WINDOW_MS  = 300000;  // fast logging lasts at most 5 min per opening
+constexpr uint32_t WATCHDOG_TIMEOUT_S  = 120;     // reboot if loop() hangs this long
+constexpr uint32_t TLS_HANDSHAKE_TIMEOUT_S = 10;
+constexpr uint32_t NO_CREDS_WAIT_MS    = 20000;   // then continue offline instead of waiting for a PC
+constexpr uint32_t SENSOR_RETRY_MS     = 30000;
+constexpr uint8_t  SENSOR_FAIL_LIMIT   = 5;       // consecutive bad reads before a sensor is "lost"
+constexpr float    MPU_MIN_VALID_G     = 0.2f;    // an asleep/reset MPU-6050 reads all zeros
 
 // ---------------- MPU-6050 Registers & Calibration ----------------
 constexpr uint8_t MPU_PWR_MGMT_1   = 0x6B;
@@ -103,6 +115,9 @@ AccelG lidSmoothed = {0, 0, 1.0f, 1.0f};  // EMA-filtered current reading
 bool   lidCalibrated = false;
 float  lidAngleDeg = 0.0f;                // smoothed angle away from the baseline
 uint32_t lidCandidateSinceMs = 0;         // when the reading first crossed the opposite threshold
+uint32_t lidOpenedAtMs = 0;               // when the current opening began
+float    lidOpenTempC = NAN;              // temperature when the current opening began
+uint32_t lidOpenCount = 0;
 
 // Temperature & Threshold State
 enum class TempAlert : uint8_t { OK, TOO_COLD, TOO_WARM };
@@ -112,6 +127,12 @@ float lastTempC = NAN;
 TempAlert tempAlert = TempAlert::OK;
 uint32_t alertSeq = 0;
 uint32_t lastAlertBeepMs = 0;
+
+// Sensor health and network availability (for the unattended run)
+bool networkEnabled = false;
+uint32_t bmpErrors = 0, mpuErrors = 0;
+uint8_t  bmpConsecFails = 0, mpuConsecFails = 0;
+bool     bmpLost = false, mpuLost = false;
 
 bool publishTelemetry();             // forward declarations (defined further down)
 void publishAlertState();
@@ -180,6 +201,40 @@ float angleBetweenDeg(const AccelG& a, const AccelG& b) {
   return acosf(c) * 180.0f / PI;
 }
 
+// Records an opening/closing in the log, with duration and temperature change
+void noteLidChange(const char* source) {
+  if (lidOpen) {
+    lidOpenedAtMs = millis();
+    lidOpenTempC = lastTempC;
+    lidOpenCount++;
+    CoolerLog::event("LID_OPEN", lastTempC, lidAngleDeg, "count=%lu source=%s",
+                     (unsigned long)lidOpenCount, source);
+  } else {
+    float rise = lastTempC - lidOpenTempC;
+    CoolerLog::event("LID_CLOSE", lastTempC, lidAngleDeg, "open_s=%.1f temp_change_c=%.2f source=%s",
+                     (millis() - lidOpenedAtMs) / 1000.0f, isnan(rise) ? 0.0f : rise, source);
+  }
+}
+
+void noteMpuFailure() {
+  mpuErrors++;
+  if (mpuConsecFails < 255) mpuConsecFails++;
+  if (mpuConsecFails >= SENSOR_FAIL_LIMIT && !mpuLost) {
+    mpuLost = true;
+    Serial.println("MPU-6050 lost");
+    CoolerLog::event("SENSOR_LOST", lastTempC, lidAngleDeg, "sensor=mpu6050 errors=%lu", (unsigned long)mpuErrors);
+  }
+}
+
+void noteMpuOk() {
+  mpuConsecFails = 0;
+  if (mpuLost) {
+    mpuLost = false;
+    Serial.println("MPU-6050 recovered");
+    CoolerLog::event("SENSOR_OK", lastTempC, lidAngleDeg, "sensor=mpu6050 errors=%lu", (unsigned long)mpuErrors);
+  }
+}
+
 // Average a short burst of readings and store it as the closed base
 // Called once in setup() and again whenever BUTTON_1 (32) is pressed
 bool calibrateLid() {
@@ -193,13 +248,18 @@ bool calibrateLid() {
   }
   if (got < CALIB_SAMPLES / 2) {
     Serial.println("Lid calibration FAILED (MPU-6050 read errors)");
+    CoolerLog::event("CALIBRATE_FAIL", lastTempC, NAN, "good_reads=%u", got);
     return false;
   }
-  lidBaseline.x = sum.x / got;
-  lidBaseline.y = sum.y / got;
-  lidBaseline.z = sum.z / got;
-  lidBaseline.mag = sqrtf(lidBaseline.x * lidBaseline.x + lidBaseline.y * lidBaseline.y +
-                          lidBaseline.z * lidBaseline.z);
+  AccelG candidate = {sum.x / got, sum.y / got, sum.z / got, 0};
+  candidate.mag = sqrtf(candidate.x * candidate.x + candidate.y * candidate.y + candidate.z * candidate.z);
+  if (candidate.mag < MPU_MIN_VALID_G) {
+    Serial.println("Lid calibration FAILED (MPU-6050 reads near zero)");
+    CoolerLog::event("CALIBRATE_FAIL", lastTempC, NAN, "mag_g=%.3f", candidate.mag);
+    return false;
+  }
+  const bool wasOpen = lidOpen;
+  lidBaseline = candidate;
   lidSmoothed = lidBaseline;
   lastAccel = lidBaseline;
   lidAngleDeg = 0.0f;
@@ -208,6 +268,9 @@ bool calibrateLid() {
   lidCalibrated = true;
   Serial.printf("Lid baseline set: x=%.3f y=%.3f z=%.3f g (lid should be CLOSED)\n",
                 lidBaseline.x, lidBaseline.y, lidBaseline.z);
+  if (wasOpen) noteLidChange("recalibrated");
+  CoolerLog::event("CALIBRATE", lastTempC, 0.0f, "x=%.3f y=%.3f z=%.3f",
+                   lidBaseline.x, lidBaseline.y, lidBaseline.z);
   return true;
 }
 
@@ -217,7 +280,11 @@ bool updateLidState(bool& stateChanged) {
   if (!mpuOk || !lidCalibrated) return lidOpen;
 
   AccelG curr;
-  if (!readAccel(curr)) return lidOpen;
+  if (!readAccel(curr) || curr.mag < MPU_MIN_VALID_G) {
+    noteMpuFailure();  // don't let a dead sensor read as "lid closed"
+    return lidOpen;
+  }
+  noteMpuOk();
   lastAccel = curr;
 
   lidSmoothed.x += LID_EMA_ALPHA * (curr.x - lidSmoothed.x);
@@ -245,6 +312,7 @@ bool updateLidState(bool& stateChanged) {
   } else {
     Serial.printf(">>> LID CLOSED (%.1f deg from baseline) <<<\n", lidAngleDeg);
   }
+  noteLidChange("sensor");
   return lidOpen;
 }
 
@@ -399,11 +467,29 @@ TempAlert classifyTemp(float t, TempAlert current) {
   return TempAlert::OK;
 }
 
+bool isValidTemp(float t) { return !isnan(t) && t >= THRESH_ABS_MIN_C && t <= THRESH_ABS_MAX_C; }
+
 // Called from loop() every TEMP_CHECK_MS (and right after thresholds change)
 void checkTemperature() {
   if (!bmpOk) return;
   float t = bmp.readTemperature();
-  if (isnan(t)) return;
+  if (!isValidTemp(t)) {
+    bmpErrors++;
+    if (bmpConsecFails < 255) bmpConsecFails++;
+    if (bmpConsecFails >= SENSOR_FAIL_LIMIT && !bmpLost) {
+      bmpLost = true;
+      lastTempC = NAN;  // never report a stale temperature as current
+      Serial.println("BMP280 lost");
+      CoolerLog::event("SENSOR_LOST", NAN, lidAngleDeg, "sensor=bmp280 errors=%lu", (unsigned long)bmpErrors);
+    }
+    return;
+  }
+  bmpConsecFails = 0;
+  if (bmpLost) {
+    bmpLost = false;
+    Serial.println("BMP280 recovered");
+    CoolerLog::event("SENSOR_OK", t, lidAngleDeg, "sensor=bmp280 errors=%lu", (unsigned long)bmpErrors);
+  }
   lastTempC = t;
 
   TempAlert next = classifyTemp(t, tempAlert);
@@ -412,6 +498,8 @@ void checkTemperature() {
     tempAlert = next;
     Serial.printf(">>> TEMP ALERT: %s -> %s (%.2f C, range %.1f..%.1f C) <<<\n",
                   tempAlertText(prev), tempAlertText(next), t, tempLowC, tempHighC);
+    CoolerLog::event("TEMP_ALERT", t, lidAngleDeg, "from=%s to=%s low=%.1f high=%.1f",
+                     tempAlertText(prev), tempAlertText(next), tempLowC, tempHighC);
     if (next != TempAlert::OK) {
       beepAlert(next);
       lastAlertBeepMs = millis();
@@ -440,6 +528,7 @@ bool applyThresholds(float low, float high, const char* source) {
   if (changed) {
     saveThresholds();
     Serial.printf("Thresholds updated from %s: low %.1f C, high %.1f C\n", source, low, high);
+    CoolerLog::event("THRESHOLDS", lastTempC, lidAngleDeg, "low=%.1f high=%.1f source=%s", low, high, source);
     checkTemperature();
   }
   return true;
@@ -495,6 +584,7 @@ void publishThresholdConfig() {
 void configureMqtt() {
   // Disables TLS certificate validation (no root CA is embedded yet; see setCACert)
   net.setInsecure();
+  net.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_S);
   mqtt.setServer(creds.mqttHost.c_str(), MQTT_PORT);
   mqtt.setKeepAlive(MQTT_KEEPALIVE_S);
   mqtt.setSocketTimeout(5);
@@ -548,8 +638,14 @@ void maintainWiFi() {
   static uint32_t lastBegin = 0;
   static bool started = false, wasUp = false;
   const bool up = (WiFi.status() == WL_CONNECTED);
-  if (up && !wasUp) { Serial.print("Wi-Fi: connected, IP "); Serial.println(WiFi.localIP()); }
-  if (!up && wasUp) Serial.println("Wi-Fi: connection lost");
+  if (up && !wasUp) {
+    Serial.print("Wi-Fi: connected, IP "); Serial.println(WiFi.localIP());
+    CoolerLog::event("WIFI_UP", lastTempC, lidAngleDeg, "rssi=%d", (int)WiFi.RSSI());
+  }
+  if (!up && wasUp) {
+    Serial.println("Wi-Fi: connection lost");
+    CoolerLog::event("WIFI_DOWN", lastTempC, lidAngleDeg, "status=%d", (int)WiFi.status());
+  }
   wasUp = up;
   if (!up && (!started || millis() - lastBegin >= WIFI_RETRY_MS)) {
     started = true;
@@ -588,10 +684,13 @@ bool publishTelemetry() {
   if (bmpOk) {
     // Temperature comes from checkTemperature() (which also drives the LEDs / alerts),
     // so the dashboard and the alert logic always agree on the same reading.
-    if (isnan(lastTempC)) lastTempC = bmp.readTemperature();
+    if (isnan(lastTempC) && !bmpLost) {
+      float t = bmp.readTemperature();
+      if (isValidTemp(t)) lastTempC = t;
+    }
     float pressVal = bmp.readPressure() / 100.0f;
     if (!isnan(lastTempC)) snprintf(tempStr, sizeof tempStr, "%.2f", lastTempC);
-    snprintf(pressStr, sizeof pressStr, "%.2f", pressVal);
+    if (!bmpLost && !isnan(pressVal)) snprintf(pressStr, sizeof pressStr, "%.2f", pressVal);
   }
 
   char buf[320];
@@ -625,6 +724,7 @@ bool publishTelemetry() {
 void printHelp() {
   Serial.println("Commands: HELP | STATUS | PUB | OPEN (simulate lid) | CALIBRATE (lid closed) | "
                  "THRESH <low> <high> | PROVISION | FORGET");
+  Serial.println("Logging: LOG STATUS | LOG LIST | LOG DUMP | LOG CLEAR YES (erases all logs)");
   Serial.println("Button on GPIO 32: re-capture the closed-lid baseline");
 }
 
@@ -662,10 +762,12 @@ void handleCommand(String line) {
   }
   if (line == "OPEN") {
     // Closes again on its own after LID_CLOSED_DEBOUNCE_MS if the real lid is still shut
+    const bool alreadyOpen = lidOpen;
     lidOpen = true;
     lidCandidateSinceMs = 0;
     tone(IoTPins::BUZZER, 1800, 150);
     Serial.println("Simulated Lid OPEN event");
+    if (!alreadyOpen) noteLidChange("simulated");
     if (publishTelemetry()) pubOk++; else pubFail++;
     return;
   }
@@ -686,8 +788,13 @@ void handleCommand(String line) {
     if (applyThresholds(low, high, "serial")) publishThresholdConfig();
     return;
   }
+  if (line == "LOG STATUS") { CoolerLog::printStatus(); return; }
+  if (line == "LOG LIST")   { CoolerLog::printList(); return; }
+  if (line == "LOG DUMP")   { CoolerLog::dumpAll(); return; }
+  if (line == "LOG CLEAR YES") { CoolerLog::clearAll(); return; }
+  if (line == "LOG CLEAR")  { Serial.println("This erases all logs. Type: LOG CLEAR YES"); return; }
   if (line == "FORGET") { goOfflineCleanly(); forgetCredentials(); Serial.println("Rebooting..."); ESP.restart(); return; }
-  if (line == "PROVISION") { goOfflineCleanly(); runProvisioning(); Serial.println("Rebooting..."); ESP.restart(); return; }
+  if (line == "PROVISION") { esp_task_wdt_delete(NULL); goOfflineCleanly(); runProvisioning(); Serial.println("Rebooting..."); ESP.restart(); return; }
   Serial.println("ERR unknown command. Type HELP");
 }
 
@@ -702,6 +809,56 @@ void pollConsole() {
 }
 
 // ============================================================================================
+// Unattended-run helpers
+// ============================================================================================
+
+// Re-initialize a lost sensor (loose wire, condensation, power glitch) without rebooting
+void maintainSensors() {
+  static uint32_t lastTry = 0;
+  if (!iotEvery(SENSOR_RETRY_MS, lastTry)) return;
+  if (!bmpOk || bmpLost) {
+    if (bmp.begin(IoTPins::BMP280_ADDR)) bmpOk = true;
+  }
+  if (!mpuOk || mpuLost) {
+    if (initMPU6050()) mpuOk = true;
+  }
+}
+
+void logLinkChanges() {
+  static bool mqttWasUp = false, timeLogged = false;
+  const bool up = mqtt.connected();
+  if (up != mqttWasUp) {
+    mqttWasUp = up;
+    CoolerLog::event(up ? "MQTT_UP" : "MQTT_DOWN", lastTempC, lidAngleDeg, "state=%d", mqtt.state());
+  }
+  if (!timeLogged && CoolerLog::epochNow() != 0) {
+    timeLogged = true;
+    CoolerLog::event("TIME_SYNC", lastTempC, lidAngleDeg, "epoch=%lu", (unsigned long)CoolerLog::epochNow());
+  }
+}
+
+void logSample() {
+  CoolerLog::Sample s;
+  s.temp_c = bmpLost ? NAN : lastTempC;
+  s.press_hpa = (bmpOk && !bmpLost) ? bmp.readPressure() / 100.0f : NAN;
+  s.lid_open = lidOpen;
+  s.lid_angle_deg = lidCalibrated ? lidAngleDeg : NAN;
+  s.accel_g = (mpuOk && !mpuLost) ? lastAccel.mag : NAN;
+  s.alert = tempAlertText(tempAlert);
+  s.temp_low_c = tempLowC;
+  s.temp_high_c = tempHighC;
+  s.wifi = WiFi.status() == WL_CONNECTED;
+  s.rssi = s.wifi ? WiFi.RSSI() : 0;
+  s.mqtt = mqtt.connected();
+  s.pub_ok = pubOk;
+  s.pub_fail = pubFail;
+  s.reconnects = reconnects;
+  s.bmp_err = bmpErrors;
+  s.mpu_err = mpuErrors;
+  CoolerLog::sample(s);
+}
+
+// ============================================================================================
 // Setup & Loop
 // ============================================================================================
 
@@ -710,6 +867,9 @@ void setup() {
   iotInitI2C();
   iotInitSPI();
   iotInitDisplay();
+
+  CoolerLog::begin();
+  CoolerLog::event("BOOT", NAN, NAN, "reset=%s build=%s_%s", CoolerLog::resetReasonText(), __DATE__, __TIME__);
 
   // Status LED pins & Buzzer
   pinMode(IoTPins::LED_1, OUTPUT);
@@ -728,6 +888,7 @@ void setup() {
   // Initialize MPU-6050
   mpuOk = initMPU6050();
   Serial.println(mpuOk ? "MPU-6050 Accelerometer initialized" : "MPU-6050 not found");
+  CoolerLog::event("SENSORS", NAN, NAN, "bmp280=%d mpu6050=%d", bmpOk, mpuOk);
   if (mpuOk) {
     iotDisplayLines("Cooler " TEAM_ID, "Calibrating lid...", "keep lid CLOSED");
     calibrateLid();
@@ -746,28 +907,49 @@ void setup() {
   if (cmd == "FORGET") forgetCredentials();
 
   bool haveCreds = loadCredentials();
-  if (cmd == "PROVISION" || !haveCreds) {
-    if (!haveCreds) Serial.println("No credentials in NVS.");
+  if (!haveCreds && cmd != "PROVISION") {
+    // Never wait forever for a PC: without credentials, keep sensing and logging offline
+    Serial.println("No credentials in NVS. Type PROVISION within 20 s, or logging continues offline.");
+    iotDisplayLines("Cooler " TEAM_ID, "No Wi-Fi saved", "Logging offline");
+    cmd = iotReadLine(NO_CREDS_WAIT_MS);
+    cmd.toUpperCase();
+  }
+  if (cmd == "PROVISION") {
     iotDisplayLines("Cooler " TEAM_ID, "Provisioning:", "use Serial Monitor");
     runProvisioning();
-  } else {
+    haveCreds = true;
+  } else if (haveCreds) {
     Serial.println("Loaded credentials from NVS:");
     printCredentials();
   }
+  networkEnabled = haveCreds;
+  if (!networkEnabled) CoolerLog::event("OFFLINE_MODE", NAN, NAN, "reason=no_credentials");
 
   loadThresholds();
   checkTemperature();  // first reading + LEDs before the network is up
 
   WiFi.mode(WIFI_STA);
+  // Modem sleep off: steadier MQTT, and the constant draw helps stop power banks auto-shutting off
+  WiFi.setSleep(false);
+  configTime(0, 0, "pool.ntp.org", "time.nist.gov");  // log timestamps are UTC
   configureMqtt();
   printHelp();
+
+  // Reboot automatically if loop() ever hangs
+  esp_task_wdt_init(WATCHDOG_TIMEOUT_S, true);
+  esp_task_wdt_add(NULL);
 }
 
 void loop() {
+  esp_task_wdt_reset();
   pollConsole();
-  maintainWiFi();
-  maintainMqtt();
-  mqtt.loop();
+  if (networkEnabled) {
+    maintainWiFi();
+    maintainMqtt();
+    mqtt.loop();
+  }
+  logLinkChanges();
+  maintainSensors();
 
   // Second beep of the "too warm" pattern
   if (secondBeepAtMs && (int32_t)(millis() - secondBeepAtMs) >= 0) {
@@ -810,11 +992,25 @@ void loop() {
     }
   }
 
+  // Write a log row (faster for the first few minutes after the lid opens)
+  static uint32_t lastLog = 0;
+  const bool logFast = lidOpen && millis() - lidOpenedAtMs < LOG_FAST_WINDOW_MS;
+  if (iotEvery(logFast ? LOG_FAST_PERIOD_MS : LOG_PERIOD_MS, lastLog)) {
+    logSample();
+  }
+
   // Refresh OLED Display every 500 ms
   static uint32_t lastDraw = 0;
   if (iotEvery(500, lastDraw)) {
     const bool w = (WiFi.status() == WL_CONNECTED);
-    String line1 = String("Cooler Monitor ") + TEAM_ID;
+    // Line 1 confirms logging at a glance when no PC is attached
+    static uint8_t logPct = 0;
+    static uint32_t lastPctCheck = 0;
+    if (iotEvery(30000, lastPctCheck) || logPct == 0) logPct = CoolerLog::usedPercent();
+    String line1 = String("Cooler ") + TEAM_ID + " ";
+    if (!CoolerLog::g_ready)     line1 += "LOG ERROR!";
+    else if (CoolerLog::g_full)  line1 += "LOG FULL!";
+    else                         line1 += "LOG " + String(logPct) + "%";
     String line2;
     if (!bmpOk || isnan(lastTempC)) {
       line2 = "Temp: N/A";
@@ -829,7 +1025,8 @@ void loop() {
     if (!mpuOk)              line3 = "Lid: no sensor";
     else if (!lidCalibrated) line3 = "Lid: press D32 cal";
     else line3 = String(lidOpen ? "Lid: OPEN " : "Lid: CLOSED ") + String(lidAngleDeg, 0) + "deg";
-    String line4 = mqtt.connected() ? ("MQTT: OK | " + String(pubOk) + " msgs")
+    String line4 = !networkEnabled ? String("Offline logging")
+                 : mqtt.connected() ? ("MQTT: OK | " + String(pubOk) + " msgs")
                                     : (w ? "MQTT: retrying" : "WiFi: down");
     iotDisplayLines(line1, line2, line3, line4);
   }

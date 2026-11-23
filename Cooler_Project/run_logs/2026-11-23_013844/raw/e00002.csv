@@ -1,0 +1,5 @@
+boot,uptime_s,epoch,event,temp_c,lid_angle_deg,detail
+2,0,0,BOOT,,,reset=power_on build=Nov 23 2026_01:23:01
+2,0,0,SENSORS,,,bmp280=1 mpu6050=1
+2,1,0,CALIBRATE,,0.0,x=0.231 y=-0.138 z=0.942
+2,4,0,TEMP_ALERT,23.59,0.0,from=ok to=too_cold low=24.0 high=25.0
