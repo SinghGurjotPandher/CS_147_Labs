@@ -9,6 +9,7 @@
 #include "iot_common.h"
 #include "iot_display.h"
 #include "iot_provision.h"
+#include "iot_ca_certs.h"
 #include "cooler_log.h"
 
 // ============================================================================================
@@ -583,7 +584,7 @@ void publishThresholdConfig() {
 
 void configureMqtt() {
   // Disables TLS certificate validation (no root CA is embedded yet; see setCACert)
-  net.setInsecure();
+  net.setCACert(BROKER_CA_PEM);
   net.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_S);
   mqtt.setServer(creds.mqttHost.c_str(), MQTT_PORT);
   mqtt.setKeepAlive(MQTT_KEEPALIVE_S);
