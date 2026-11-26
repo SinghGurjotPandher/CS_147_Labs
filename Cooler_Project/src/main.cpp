@@ -5,10 +5,12 @@
 #include <Preferences.h>
 #include <Wire.h>
 #include <Adafruit_BMP280.h>
+#include <SparkFun_ATECCX08a_Arduino_Library.h>
 #include <math.h>
 #include "iot_common.h"
 #include "iot_display.h"
 #include "iot_provision.h"
+#include "iot_ca_certs.h"
 #include "cooler_log.h"
 
 // ============================================================================================
@@ -93,6 +95,7 @@ WiFiClientSecure net;
 PubSubClient mqtt(net);
 
 const String TOPIC_TELEMETRY = String("iot/") + TEAM_ID + "/telemetry";
+const String TOPIC_SIG       = String("iot/") + TEAM_ID + "/telemetry/sig";
 const String TOPIC_STATUS    = String("iot/") + TEAM_ID + "/status";
 const String TOPIC_CONFIG    = String("iot/") + TEAM_ID + "/config";
 const String TOPIC_ALERT     = String("iot/") + TEAM_ID + "/alert";
@@ -101,6 +104,11 @@ String clientId;
 Adafruit_BMP280 bmp(&Wire);
 bool bmpOk = false;
 bool mpuOk = false;
+
+ATECCX08A atecc;
+bool eccSigning = false;       // true only if the chip is locked (provisioned) and we read the key
+uint8_t devicePubKey[64];      // X||Y of the slot 0 key
+uint32_t sigOk = 0, sigFail = 0;
 
 uint32_t backoffMs   = BACKOFF_START_MS;
 uint32_t lastMqttTry = 0;
@@ -137,6 +145,15 @@ bool     bmpLost = false, mpuLost = false;
 bool publishTelemetry();             // forward declarations (defined further down)
 void publishAlertState();
 void publishThresholdConfig();
+
+void toHex(const uint8_t* data, size_t len, char* out) {
+  static const char* digits = "0123456789abcdef";
+  for (size_t i = 0; i < len; i++) {
+    out[2 * i]     = digits[data[i] >> 4];
+    out[2 * i + 1] = digits[data[i] & 0x0F];
+  }
+  out[2 * len] = '\0';
+}
 
 // ============================================================================================
 // MPU-6050 Register Functions (Wire only)
@@ -393,6 +410,58 @@ void runProvisioning() {
 }
 
 // ============================================================================================
+// Device key
+// ============================================================================================
+
+void initSecureElement() {
+  if (!atecc.begin(IoTPins::ATECC608A_ADDR, Wire, Serial)) {
+    Serial.println("ATECC608A not found at 0x60 (check the Qwiic cable). Continuing without signing.");
+    return;
+  }
+
+  if (!atecc.readConfigZone(false)) {   // READ only
+    Serial.println("ATECC608A: could not read the config zone. Continuing without signing.");
+    return;
+  }
+
+  char snHex[2 * SERIAL_NUMBER_SIZE + 1];
+  toHex(atecc.serialNumber, SERIAL_NUMBER_SIZE, snHex);
+  Serial.print("ATECC608A serial: "); Serial.println(snHex);
+  Serial.print("  config locked  : "); Serial.println(atecc.configLockStatus  ? "yes" : "no");
+  Serial.print("  data/OTP locked: "); Serial.println(atecc.dataOTPLockStatus ? "yes" : "no");
+  Serial.print("  slot 0 locked  : "); Serial.println(atecc.slot0LockStatus   ? "yes" : "no");
+
+  if (!atecc.configLockStatus || !atecc.dataOTPLockStatus) {
+    Serial.println("ATECC608A NOT PROVISIONED — ask a TA (do not lock it yourself)");
+    return;
+  }
+
+  if (!atecc.generatePublicKey(0, false)) {
+    Serial.println("ATECC608A: could not read the slot 0 public key. Continuing without signing.");
+    return;
+  }
+  memcpy(devicePubKey, atecc.publicKey64Bytes, sizeof devicePubKey);
+  char pkHex[129];
+  toHex(devicePubKey, sizeof devicePubKey, pkHex);
+  Serial.println("Device public key (P-256, X||Y, slot 0):"); Serial.println(pkHex);
+  eccSigning = true;
+}
+
+// Sign the exact payload bytes. sigHex needs 129 chars. Returns false on any error.
+bool signPayload(const char* payload, char* sigHex) {
+  uint8_t digest[32] = {0};
+  const mbedtls_md_info_t* sha256 = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+  if (sha256 == nullptr ||
+      mbedtls_md(sha256, (const uint8_t*)payload, strlen(payload), digest) != 0) {
+    return false;
+  }
+
+  if (!atecc.createSignature(digest, 0)) return false;
+  toHex(atecc.signature, 64, sigHex);
+  return true;
+}
+
+// ============================================================================================
 // Temperature Thresholds & Alerts
 // ============================================================================================
 
@@ -583,7 +652,7 @@ void publishThresholdConfig() {
 
 void configureMqtt() {
   // Disables TLS certificate validation (no root CA is embedded yet; see setCACert)
-  net.setInsecure();
+  net.setCACert(BROKER_CA_PEM);
   net.setHandshakeTimeout(TLS_HANDSHAKE_TIMEOUT_S);
   mqtt.setServer(creds.mqttHost.c_str(), MQTT_PORT);
   mqtt.setKeepAlive(MQTT_KEEPALIVE_S);
@@ -714,7 +783,25 @@ bool publishTelemetry() {
   Serial.println(TOPIC_TELEMETRY);
   Serial.println(buf);
 
-  return mqtt.publish(TOPIC_TELEMETRY.c_str(), buf, false);
+  bool ok = mqtt.publish(TOPIC_TELEMETRY.c_str(), buf, false);
+
+  // Signature
+  if (ok && eccSigning) {
+    char sigHex[129];
+    if (signPayload(buf, sigHex)) {
+      char sigMsg[200];
+      snprintf(sigMsg, sizeof sigMsg, "{\"seq\":%lu,\"alg\":\"ES256\",\"sig\":\"%s\"}",
+               (unsigned long)seqNo, sigHex);
+      mqtt.publish(TOPIC_SIG.c_str(), sigMsg, false);
+      Serial.print("SIG ");
+      Serial.println(sigHex);
+      sigOk++;
+    } else {
+      Serial.println("SIG FAILED (ATECC608A did not sign)");
+      sigFail++;
+    }
+  }
+  return ok;
 }
 
 // ============================================================================================
@@ -893,6 +980,8 @@ void setup() {
     iotDisplayLines("Cooler " TEAM_ID, "Calibrating lid...", "keep lid CLOSED");
     calibrateLid();
   }
+
+  initSecureElement();
 
   uint64_t chip = ESP.getEfuseMac();
   char idbuf[32];
