@@ -1,0 +1,55 @@
+boot,uptime_s,epoch,event,temp_c,lid_angle_deg,detail
+9,0,0,BOOT,,,reset=power_on build=Nov 23 2026_01:23:01
+9,0,0,SENSORS,,,bmp280=1 mpu6050=1
+9,1,0,CALIBRATE,,0.0,x=0.151 y=-0.085 z=0.957
+9,5,0,WIFI_UP,22.71,1.1,rssi=-83
+9,6,1795427774,MQTT_UP,22.71,1.1,state=0
+9,6,1795427774,TIME_SYNC,22.71,1.1,epoch=1795427774
+9,160,1795427928,LID_OPEN,22.33,31.8,count=1 source=sensor
+9,205,1795427972,LID_CLOSE,27.03,1.5,open_s=44.6 temp_change_c=4.70 source=sensor
+9,229,1795427997,WIFI_DOWN,25.81,1.1,status=5
+9,229,1795427997,MQTT_DOWN,25.81,1.1,state=-3
+9,273,1795428041,WIFI_UP,24.57,1.3,rssi=-84
+9,275,1795428042,MQTT_UP,24.57,1.3,state=0
+9,490,1795428258,LID_OPEN,22.66,39.9,count=2 source=sensor
+9,499,1795428267,LID_CLOSE,22.66,0.5,open_s=9.0 temp_change_c=0.00 source=sensor
+9,30727,1795458494,MQTT_DOWN,21.69,1.4,state=-4
+9,30744,1795458511,MQTT_UP,21.69,1.5,state=0
+9,53752,1795481518,LID_OPEN,22.53,33.8,count=3 source=sensor
+9,53760,1795481526,LID_CLOSE,22.51,2.2,open_s=7.9 temp_change_c=-0.02 source=sensor
+9,53790,1795481556,LID_OPEN,22.26,40.5,count=4 source=sensor
+9,53793,1795481559,LID_CLOSE,22.24,2.1,open_s=3.3 temp_change_c=-0.02 source=sensor
+9,55721,1795483486,THRESHOLDS,18.14,2.2,low=10.0 high=20.0 source=dashboard
+9,55734,1795483499,LID_OPEN,18.13,34.3,count=5 source=sensor
+9,55737,1795483502,LID_CLOSE,18.15,2.3,open_s=3.1 temp_change_c=0.02 source=sensor
+9,65185,1795492950,LID_OPEN,17.98,27.2,count=6 source=sensor
+9,65188,1795492953,LID_CLOSE,17.98,2.4,open_s=2.5 temp_change_c=0.00 source=sensor
+9,70055,1795497820,MQTT_DOWN,18.47,2.2,state=-4
+9,70064,1795497829,MQTT_UP,18.47,2.2,state=0
+9,70706,1795498471,MQTT_DOWN,18.54,2.4,state=-4
+9,70743,1795498508,MQTT_UP,18.54,2.4,state=0
+9,80347,1795508112,LID_OPEN,19.34,36.7,count=7 source=sensor
+9,80385,1795508149,TEMP_ALERT,20.03,52.5,from=ok to=too_warm low=10.0 high=20.0
+9,80396,1795508161,LID_CLOSE,20.20,1.4,open_s=49.2 temp_change_c=0.86 source=sensor
+9,80408,1795508173,LID_OPEN,20.20,40.3,count=8 source=sensor
+9,80411,1795508176,LID_CLOSE,20.18,1.2,open_s=3.1 temp_change_c=-0.02 source=sensor
+9,80517,1795508281,TEMP_ALERT,19.49,1.4,from=too_warm to=ok low=10.0 high=20.0
+9,80521,1795508286,LID_OPEN,19.48,32.3,count=9 source=sensor
+9,80526,1795508291,LID_CLOSE,19.52,1.5,open_s=5.4 temp_change_c=0.04 source=sensor
+9,122033,1795549795,LID_OPEN,15.10,32.8,count=10 source=sensor
+9,122036,1795549799,LID_CLOSE,15.12,1.4,open_s=3.4 temp_change_c=0.02 source=sensor
+9,173077,1795600838,MQTT_DOWN,18.31,1.8,state=-2
+9,173197,1795600958,WIFI_DOWN,18.32,1.6,status=0
+9,173198,1795600959,WIFI_UP,18.32,1.8,rssi=-78
+9,173206,1795600967,MQTT_UP,18.31,1.7,state=0
+9,223537,1795651295,LID_OPEN,19.34,45.0,count=11 source=sensor
+9,223545,1795651303,LID_CLOSE,19.36,1.4,open_s=8.3 temp_change_c=0.02 source=sensor
+9,227611,1795655368,TEMP_ALERT,20.01,1.8,from=ok to=too_warm low=10.0 high=20.0
+9,231070,1795658827,THRESHOLDS,20.45,1.9,low=10.0 high=25.0 source=dashboard
+9,231070,1795658827,TEMP_ALERT,20.45,1.9,from=too_warm to=ok low=10.0 high=25.0
+9,231072,1795658830,THRESHOLDS,20.46,1.9,low=23.0 high=25.0 source=dashboard
+9,231072,1795658830,TEMP_ALERT,20.46,1.9,from=ok to=too_cold low=23.0 high=25.0
+9,231103,1795658860,THRESHOLDS,20.46,1.9,low=20.0 high=25.0 source=dashboard
+9,231140,1795658898,THRESHOLDS,20.46,1.8,low=23.0 high=25.0 source=dashboard
+9,234221,1795661979,THRESHOLDS,20.78,1.8,low=3.0 high=25.0 source=dashboard
+9,234221,1795661979,TEMP_ALERT,20.78,1.8,from=too_cold to=ok low=3.0 high=25.0
